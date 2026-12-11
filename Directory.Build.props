@@ -1,0 +1,17 @@
+<Project>
+
+  <!--
+    Keep build output out of the project folders. Everything goes under one bin\ folder at the solution root:
+
+      bin\<Project>\<Configuration>\<TargetFramework>\   compiled output (dll, exe, pdb)
+      bin\obj\<Project>\                                 intermediate files (NuGet restore, generated code, baml)
+
+    MSBuild imports this file before the SDK sets its defaults, which is required for BaseIntermediateOutputPath.
+  -->
+  <PropertyGroup>
+    <SolutionBinDir>$(MSBuildThisFileDirectory)bin\</SolutionBinDir>
+    <BaseOutputPath>$(SolutionBinDir)$(MSBuildProjectName)\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(SolutionBinDir)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+</Project>

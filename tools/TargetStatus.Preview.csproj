@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stand-alone preview of the Target Status panel inside a NINA-like window (layout + colour schema).
+    Uses the plugin's real DataTemplate and row/% logic, with a fake view model driven by buttons,
+    so the panel can be checked without starting NINA or Target Scheduler.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>Nina.Plugin.TargetStatus.Preview</AssemblyName>
+    <RootNamespace>Nina.Plugin.TargetStatus.Preview</RootNamespace>
+    <NoWarn>$(NoWarn);NU1603;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Runs outside NINA, so NINA's assemblies are needed at runtime (the template's DataType references NINA types). -->
+    <PackageReference Include="NINA.Plugin" Version="3.2.0.9001" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TargetStatus\TargetStatus.csproj" />
+  </ItemGroup>
+
+</Project>

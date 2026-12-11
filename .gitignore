@@ -1,0 +1,72 @@
+# ---- Build output ----
+# Directory.Build.props sends all build output (bin and obj) to the root bin\ folder.
+# The per-project patterns below also cover builds made before that change, or by tools that ignore it.
+bin/
+obj/
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa]rm64/
+artifacts/
+publish/
+*.nupkg
+*.snupkg
+
+# ---- Visual Studio / Rider / VS Code ----
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.userprefs
+.vscode/*
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+*.code-workspace
+
+# ---- Tests and coverage ----
+TestResults/
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+*.lcov
+
+# ---- MSBuild / NuGet leftovers ----
+*.binlog
+msbuild.log
+msbuild.err
+msbuild.wrn
+project.lock.json
+.nuget/
+packages/
+
+# ---- Temporary and OS files ----
+*.tmp
+*.temp
+*.bak
+*.orig
+*.log
+*.swp
+~$*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# ---- Local data that must never be committed ----
+# Target Scheduler database copies used for testing.
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db

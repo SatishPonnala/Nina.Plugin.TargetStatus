@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.SQLite;
+using System.IO;
+
+namespace Nina.Plugin.TargetStatus.Data {
+
+    public sealed class TsDatabaseException : Exception {
+        public TsDatabaseException(string message, Exception inner = null) : base(message, inner) { }
+    }
+
+    /// <summary>
+    /// Read-only access to Target Scheduler's SQLite database.
+    /// Every call opens a short-lived read-only connection and closes it immediately: TS uses a rollback
+    /// journal, so a held read lock could delay its writes. Nothing here ever writes.
+    /// </summary>
+    public sealed class TsDatabase {
+        public static string DefaultPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NINA", "SchedulerPlugin", "schedulerdb.sqlite");
+
+        private readonly string path;
+
+        public TsDatabase(string path = null) {
+            this.path = path ?? DefaultPath;
+        }
+
+        /// <param name="projectName">
+        /// Null when the project is unknown (image-metadata fallback). Then the target name must identify
+        /// exactly one target, preferring targets in active projects.
+        /// </param>
+        public TargetProgress LoadTarget(string profileId, string projectName, string targetName) {
+            if (!File.Exists(path)) {
+                throw new TsDatabaseException($"Target Scheduler database not found: {path}");
+            }
+
+            try {
+                using var conn = Open();
+                var (targetId, resolvedProject, gradingEnabled) = FindTarget(conn, profileId, projectName, targetName);
+                var settings = LoadSettings(conn, profileId);
+                var plans = LoadPlans(conn, targetId);
+                return new TargetProgress(resolvedProject, targetName, gradingEnabled, settings, plans);
+            } catch (TsDatabaseException) {
+                throw;
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler database: {ex.Message}", ex);
+            }
+        }
+
+        private SQLiteConnection Open() {
+            var csb = new SQLiteConnectionStringBuilder {
+                DataSource = path,
+                ReadOnly = true,
+                Pooling = false,      // don't keep the file open between refreshes
+                DefaultTimeout = 5,   // seconds; wait briefly if TS is mid-write
+                FailIfMissing = true,
+            };
+            var conn = new SQLiteConnection(csb.ConnectionString);
+            conn.Open();
+            using (var cmd = conn.CreateCommand()) {
+                cmd.CommandText = "PRAGMA query_only = 1; PRAGMA busy_timeout = 3000;";
+                cmd.ExecuteNonQuery();
+            }
+            return conn;
+        }
+
+        private static (long targetId, string projectName, bool gradingEnabled) FindTarget(
+            SQLiteConnection conn, string profileId, string projectName, string targetName) {
+            using var cmd = conn.CreateCommand();
+            // Profile ids are GUID strings; compare case-insensitively to be safe.
+            cmd.CommandText = @"
+SELECT t.Id, p.name, IFNULL(p.enablegrader, 0), IFNULL(p.state, 0)
+FROM target t
+JOIN project p ON p.Id = t.projectid
+WHERE lower(p.profileId) = lower(@profileId)
+  AND t.name = @targetName
+  AND (@projectName IS NULL OR p.name = @projectName)
+ORDER BY (IFNULL(p.state, 0) = 1) DESC, t.active DESC, t.Id";
+            cmd.Parameters.AddWithValue("@profileId", profileId);
+            cmd.Parameters.AddWithValue("@targetName", targetName);
+            cmd.Parameters.AddWithValue("@projectName", (object)projectName ?? DBNull.Value);
+
+            var matches = new List<(long id, string project, bool grading, bool activeProject)>();
+            using (var r = cmd.ExecuteReader()) {
+                while (r.Read()) {
+                    matches.Add((r.GetInt64(0), r.GetString(1), r.GetInt64(2) != 0, r.GetInt64(3) == 1));
+                }
+            }
+
+            if (matches.Count == 0) {
+                string where = projectName == null ? "" : $" in project '{projectName}'";
+                throw new TsDatabaseException($"Target '{targetName}'{where} not found for the active NINA profile");
+            }
+
+            if (projectName == null && matches.Count > 1) {
+                // Fallback mode: the same target name can live in several projects. Only accept the
+                // guess when exactly one of them is in an active project.
+                int activeCount = matches.FindAll(m => m.activeProject).Count;
+                if (activeCount != 1) {
+                    throw new TsDatabaseException(
+                        $"Target '{targetName}' exists in {matches.Count} projects; waiting for a Target Scheduler message to tell which");
+                }
+            }
+
+            var m0 = matches[0];
+            return (m0.id, m0.project, m0.grading);
+        }
+
+        private static CompletionSettings LoadSettings(SQLiteConnection conn, string profileId) {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+SELECT exposurethrottle, delayGrading
+FROM profilepreference
+WHERE lower(profileId) = lower(@profileId)
+LIMIT 1";
+            cmd.Parameters.AddWithValue("@profileId", profileId);
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) { return new CompletionSettings(); } // TS uses defaults when no row exists
+            var d = new CompletionSettings();
+            return new CompletionSettings(
+                r.IsDBNull(0) ? d.ExposureThrottlePercent : r.GetDouble(0),
+                r.IsDBNull(1) ? d.DelayGradingPercent : r.GetDouble(1));
+        }
+
+        private static List<ExposurePlanRow> LoadPlans(SQLiteConnection conn, long targetId) {
+            using var cmd = conn.CreateCommand();
+            // exposure = -1 means "use the template's default exposure". Disabled plans are ignored by
+            // the TS planner (SchedulerPlanLoader removes them), so they are excluded here too.
+            cmd.CommandText = @"
+SELECT ep.Id,
+       et.filtername,
+       CASE WHEN ep.exposure < 0 THEN et.defaultexposure ELSE ep.exposure END,
+       IFNULL(ep.desired, 0), IFNULL(ep.acquired, 0), IFNULL(ep.accepted, 0)
+FROM exposureplan ep
+JOIN exposuretemplate et ON et.Id = ep.exposureTemplateId
+WHERE ep.targetid = @targetId
+  AND IFNULL(ep.enabled, 1) = 1
+ORDER BY ep.Id";
+            cmd.Parameters.AddWithValue("@targetId", targetId);
+
+            var rows = new List<ExposurePlanRow>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) {
+                rows.Add(new ExposurePlanRow(
+                    Id: Convert.ToInt32(r.GetValue(0)),
+                    FilterName: r.GetString(1),
+                    ExposureSeconds: r.IsDBNull(2) ? 0 : Convert.ToDouble(r.GetValue(2)),
+                    Desired: Convert.ToInt32(r.GetValue(3)),
+                    Acquired: Convert.ToInt32(r.GetValue(4)),
+                    Accepted: Convert.ToInt32(r.GetValue(5))));
+            }
+            return rows;
+        }
+    }
+}
