@@ -8,11 +8,17 @@ namespace Nina.Plugin.TargetStatus.Preview {
 
     public partial class MainWindow : Window {
         private readonly PreviewVM vm = new();
+        private readonly SequencePreviewVM seq = new();
 
         public MainWindow() {
             InitializeComponent();
             TargetStatusHost.Content = vm;
             GearToggle.DataContext = vm;
+            SequenceStatusHost.DataContext = seq;
+            SeqAutoRun.DataContext = seq;
+            SeqAutoRun.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, nameof(SequencePreviewVM.AutoRun));
+            SeqSettings.DataContext = seq;
+            SeqSettings.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, nameof(SequencePreviewVM.SettingsVisible));
 
             NavItems.ItemsSource = new[] {
                 Nav("", "Equipment"), Nav("", "Sky Atlas"), Nav("", "Framing"),
@@ -30,6 +36,20 @@ namespace Nina.Plugin.TargetStatus.Preview {
             int themeIndex = Array.IndexOf(args, "--theme") is int i && i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out int n)
                 ? Math.Clamp(n, 0, Theme.All.Count - 1) : 0;
             ThemeBox.SelectedIndex = themeIndex;
+            // Optional: --sequence <steps> [--fail-step <n>] shows the Sequence rows tab advanced that many steps,
+            // failing step n (for screenshots).
+            int si = Array.IndexOf(args, "--sequence");
+            if (si >= 0) {
+                SequenceTab.IsSelected = true;
+                int fi = Array.IndexOf(args, "--fail-step");
+                int failStep = fi >= 0 && fi + 1 < args.Length && int.TryParse(args[fi + 1], out int f) ? f : -1;
+                if (si + 1 < args.Length && int.TryParse(args[si + 1], out int steps)) {
+                    for (int k = 1; k <= steps; k++) {
+                        if (k == failStep) { seq.FailNext(); }
+                        seq.Step();
+                    }
+                }
+            }
             SampleBox.ItemsSource = PreviewVM.Samples;
             SampleBox.SelectedIndex = 0;
 
@@ -104,6 +124,12 @@ namespace Nina.Plugin.TargetStatus.Preview {
         private void NextFilter_Click(object sender, RoutedEventArgs e) => vm.NextFilter();
         private void ToggleGrading_Click(object sender, RoutedEventArgs e) => vm.ToggleGrading();
         private void ToggleError_Click(object sender, RoutedEventArgs e) => vm.ToggleError();
+
+        private void SeqStep_Click(object sender, RoutedEventArgs e) => seq.Step();
+        private void SeqStep10_Click(object sender, RoutedEventArgs e) { for (int k = 0; k < 10; k++) { seq.Step(); } }
+        private void SeqFail_Click(object sender, RoutedEventArgs e) => seq.FailNext();
+        private void SeqReset_Click(object sender, RoutedEventArgs e) => seq.Reset();
+        private void SeqError_Click(object sender, RoutedEventArgs e) => seq.ToggleError();
 
         private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
         private void Maximize_Click(object sender, RoutedEventArgs e) =>

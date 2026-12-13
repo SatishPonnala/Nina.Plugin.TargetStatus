@@ -20,6 +20,8 @@ namespace Nina.Plugin.TargetStatus.Messaging {
         public CurrentTarget Target { get; init; }   // set for TargetStart and (optionally) WaitStart only
         public DateTime? WaitUntil { get; init; }
         public DateTime? TargetEndTime { get; init; }
+        /// <summary>TargetScheduler-NewTargetStart: TS switched to a different target (not just a new planning cycle).</summary>
+        public bool IsNewTarget { get; init; }
     }
 
     /// <summary>
@@ -79,6 +81,7 @@ namespace Nina.Plugin.TargetStatus.Messaging {
                                 ParseDouble(headers, "ExposureLength"),
                                 TargetSource.TargetStartMessage),
                             TargetEndTime = message.Expiration?.LocalDateTime,
+                            IsNewTarget = message.Topic == TopicNewTargetStart,
                         };
                     }
 

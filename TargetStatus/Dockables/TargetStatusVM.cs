@@ -65,12 +65,15 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             } catch (Exception ex) { Logger.Error($"TargetStatus: could not subscribe to Target Scheduler messages: {ex}"); }
             try { imageSaveMediator.ImageSaved += OnImageSaved; } catch (Exception ex) { Logger.Error($"TargetStatus: could not hook image saved: {ex}"); }
             try { profileService.ProfileChanged += OnProfileChanged; } catch (Exception ex) { Logger.Error($"TargetStatus: could not hook profile changed: {ex}"); }
-            try { sequenceMediator.SequenceFinished += OnSequenceFinished; } catch (Exception ex) { Logger.Error($"TargetStatus: could not hook sequence finished: {ex}"); }
+            TryHookSequenceFinished(); // usually fails here: NINA registers the sequencer after building dockables
 
             pollTimer = new Timer(_ => { if (current != null && IsVisible) { RequestRefresh(TimeSpan.Zero, "periodic check"); } },
                                   null, PollInterval, PollInterval);
             // Only bother the UI thread when there is an "Imaging" status to verify.
-            statusTimer = new Timer(_ => { if (statusKind == "Imaging") { OnUi(CheckStillImaging); } },
+            statusTimer = new Timer(_ => {
+                if (!sequenceFinishedHooked) { TryHookSequenceFinished(); }
+                if (statusKind == "Imaging") { OnUi(CheckStillImaging); }
+            },
                                     null, StatusCheckInterval, StatusCheckInterval);
             Instance = this;
         }
@@ -173,6 +176,18 @@ namespace Nina.Plugin.TargetStatus.Dockables {
                 }
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: image-saved handler failed: {ex}");
+            }
+        }
+
+        private volatile bool sequenceFinishedHooked;
+
+        /// <summary>Subscribing throws until NINA's sequencer has registered with the mediator; retried by the status timer.</summary>
+        private void TryHookSequenceFinished() {
+            try {
+                sequenceMediator.SequenceFinished += OnSequenceFinished;
+                sequenceFinishedHooked = true;
+            } catch {
+                // not ready yet
             }
         }
 
@@ -369,7 +384,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             // Keep every step independent so one failure can't skip the others.
             Try(() => pollTimer.Dispose());
             Try(() => statusTimer.Dispose());
-            Try(() => sequenceMediator.SequenceFinished -= OnSequenceFinished);
+            if (sequenceFinishedHooked) { Try(() => sequenceMediator.SequenceFinished -= OnSequenceFinished); }
             Try(() => { if (listener != null) { listener.EventReceived -= OnTsEvent; listener.Dispose(); } });
             Try(() => imageSaveMediator.ImageSaved -= OnImageSaved);
             Try(() => profileService.ProfileChanged -= OnProfileChanged);

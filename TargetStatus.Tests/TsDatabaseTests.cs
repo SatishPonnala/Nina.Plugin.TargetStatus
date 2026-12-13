@@ -37,6 +37,24 @@ INSERT INTO profilepreference VALUES (1, @p, 150, 0);";
         }
 
         [Fact]
+        public void ApiSettings_PreTs59Schema_IsNull() {
+            Assert.Null(new TsDatabase(path).LoadApiSettings(Profile)); // this schema has no enableAPI / apiPort columns
+        }
+
+        [Fact]
+        public void ApiSettings_ReadsEnableAndPort() {
+            using (var conn = new SQLiteConnection($"Data Source={path}")) {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "ALTER TABLE profilepreference ADD COLUMN enableAPI INTEGER DEFAULT 0; ALTER TABLE profilepreference ADD COLUMN apiPort INTEGER DEFAULT 8188; UPDATE profilepreference SET enableAPI = 1;";
+                cmd.ExecuteNonQuery();
+            }
+            SQLiteConnection.ClearAllPools();
+            Assert.Equal(new TsApiSettings(true, 8188), new TsDatabase(path).LoadApiSettings(Profile.ToUpperInvariant()));
+            Assert.Null(new TsDatabase(path).LoadApiSettings("no-such-profile"));
+        }
+
+        [Fact]
         public void LoadsEnabledPlansForProjectAndTarget_WithTemplateDefaultExposure() {
             var tp = new TsDatabase(path).LoadTarget(Profile.ToUpperInvariant(), "Andromeda", "M 31");
             Assert.Equal("Andromeda", tp.ProjectName);

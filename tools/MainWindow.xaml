@@ -157,7 +157,7 @@
                             <TabControl>
                                 <TabItem Header="Target Status">
                                     <ContentControl x:Name="TargetStatusHost"
-                                                    ContentTemplate="{DynamicResource TargetStatus.Dockables.TargetStatusVM_Dockable}" />
+                                                    ContentTemplate="{DynamicResource Nina.Plugin.TargetStatus.Dockables.TargetStatusVM_Dockable}" />
                                 </TabItem>
                                 <TabItem Header="Target Scheduler">
                                     <TextBlock Text="(Target Scheduler panel placeholder)" Opacity="0.5" Margin="8" />
@@ -268,12 +268,40 @@
                                         <Button Style="{StaticResource NinaButton}" Content="Toggle grading on / off" Click="ToggleGrading_Click" />
                                         <Button Style="{StaticResource NinaButton}" Content="Toggle database error" Click="ToggleError_Click" />
 
+                                        <TextBlock Style="{StaticResource SectionLabel}" Text="Sequence rows (tab next to this one)" />
+                                        <UniformGrid Columns="2">
+                                            <Button Style="{StaticResource NinaButton}" Content="Step" Margin="0,0,2,4" Click="SeqStep_Click" />
+                                            <Button Style="{StaticResource NinaButton}" Content="Step x10" Margin="2,0,0,4" Click="SeqStep10_Click" />
+                                            <Button Style="{StaticResource NinaButton}" Content="Fail next" Margin="0,0,2,4" Click="SeqFail_Click" />
+                                            <Button Style="{StaticResource NinaButton}" Content="Reset" Margin="2,0,0,4" Click="SeqReset_Click" />
+                                        </UniformGrid>
+                                        <CheckBox x:Name="SeqAutoRun" Content="Auto-run" Foreground="{DynamicResource PrimaryBrush}" Margin="0,2,0,2" />
+                                        <CheckBox x:Name="SeqSettings" Content="Row settings" Foreground="{DynamicResource PrimaryBrush}" Margin="0,2,0,2" />
+                                        <Button Style="{StaticResource NinaButton}" Content="Toggle sequence error" Click="SeqError_Click" />
+
                                         <TextBlock Style="{StaticResource SectionLabel}" TextWrapping="Wrap" FontSize="11"
                                                    Text="Drag the splitters around the Target Status panel to check how it behaves when narrow or short." />
                                     </StackPanel>
                                 </ScrollViewer>
                             </TabItem>
-                            <TabItem Header="Sequence"><TextBlock Text="(Sequence placeholder)" Opacity="0.5" Margin="8" /></TabItem>
+                            <!-- The rows the Target Scheduler block in NINA's Sequence panel uses, on a sample night -->
+                            <TabItem x:Name="SequenceTab" Header="Sequence rows">
+                                <DockPanel x:Name="SequenceStatusHost" Margin="6,4,6,4" LastChildFill="True">
+                                    <Border DockPanel.Dock="Top" CornerRadius="3" Padding="8,6" Margin="0,0,0,6" BorderThickness="1"
+                                            BorderBrush="{DynamicResource BorderBrush}"
+                                            Visibility="{Binding SettingsVisible, Converter={StaticResource TargetStatus_BoolToVis}}">
+                                        <ContentControl Content="{Binding Settings}" ContentTemplate="{DynamicResource TargetStatus_SequenceSettingsEditor}" />
+                                    </Border>
+                                    <TextBlock DockPanel.Dock="Top" Text="{Binding ErrorText}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                               Foreground="{DynamicResource NotificationWarningBrush}"
+                                               Visibility="{Binding HasError, Converter={StaticResource TargetStatus_BoolToVis}}" />
+                                    <TextBlock DockPanel.Dock="Top" Text="{Binding Tracker.ProgressText}" FontSize="11" Opacity="0.7" Margin="0,0,0,4"
+                                               Foreground="{DynamicResource PrimaryBrush}" />
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding Tracker.Nodes}" ItemTemplate="{StaticResource TargetStatus_SequenceRow}" Grid.IsSharedSizeScope="True" />
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </TabItem>
                         </TabControl>
                     </HeaderedContentControl>
                 </Grid>

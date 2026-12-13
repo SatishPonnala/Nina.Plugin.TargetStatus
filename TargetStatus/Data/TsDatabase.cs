@@ -6,6 +6,8 @@ using System.IO;
 
 namespace Nina.Plugin.TargetStatus.Data {
 
+    public sealed record TsApiSettings(bool Enabled, int Port);
+
     public sealed class TsDatabaseException : Exception {
         public TsDatabaseException(string message, Exception inner = null) : base(message, inner) { }
     }
@@ -45,6 +47,31 @@ namespace Nina.Plugin.TargetStatus.Data {
                 throw;
             } catch (Exception ex) {
                 throw new TsDatabaseException($"Could not read Target Scheduler database: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Target Scheduler's API settings for a profile (TS 5.9+: profile preferences → API Preferences).
+        /// Null when the database, the profile's preference row or the columns don't exist (the API is off by default).
+        /// </summary>
+        public TsApiSettings LoadApiSettings(string profileId) {
+            if (!File.Exists(path)) { return null; }
+            try {
+                using var conn = Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT IFNULL(enableAPI, 0), IFNULL(apiPort, 0)
+FROM profilepreference
+WHERE lower(profileId) = lower(@profileId)
+LIMIT 1";
+                cmd.Parameters.AddWithValue("@profileId", profileId);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) { return null; }
+                return new TsApiSettings(Convert.ToInt64(r.GetValue(0)) != 0, Convert.ToInt32(r.GetValue(1)));
+            } catch (SQLiteException ex) when (ex.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)) {
+                return null; // Target Scheduler older than 5.9: no API
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler API settings: {ex.Message}", ex);
             }
         }
 

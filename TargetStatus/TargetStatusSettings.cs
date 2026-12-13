@@ -8,8 +8,9 @@ using System.Runtime.CompilerServices;
 namespace Nina.Plugin.TargetStatus {
 
     /// <summary>
-    /// What the Target Status panel displays. Stored per NINA profile through PluginOptionsAccessor.
-    /// One shared instance: the panel (gear button) and the plugin's Options page edit the same object.
+    /// What the Target Status panel and the Target Scheduler block in NINA's Sequence panel display. Stored per NINA
+    /// profile through PluginOptionsAccessor. One shared instance: the panel (gear button) and the plugin's Options page
+    /// edit the same object.
     /// </summary>
     public sealed class TargetStatusSettings : INotifyPropertyChanged {
         private readonly Func<string, bool, bool> read;
@@ -57,6 +58,17 @@ namespace Nina.Plugin.TargetStatus {
 
         public bool ShowTotalRow { get => Get(true); set => Set(value); }
         public bool ShowFooter { get => Get(true); set => Set(value); }
+
+        #endregion
+
+        #region Target Scheduler container in NINA's Sequence panel
+
+        /// <summary>Show each container's conditions (loops) and triggers as rows.</summary>
+        public bool SeqShowConditions { get => Get(true); set => Set(value); }
+        /// <summary>Leave disabled instructions and containers out of the tree.</summary>
+        public bool SeqHideDisabled { get => Get(false); set => Set(value); }
+        /// <summary>Fold a container away once it has finished.</summary>
+        public bool SeqCollapseFinished { get => Get(false); set => Set(value); }
 
         #endregion
 
