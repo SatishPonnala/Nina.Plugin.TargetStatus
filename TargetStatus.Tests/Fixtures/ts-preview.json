@@ -1,0 +1,12 @@
+[
+  { "Id": null, "Name": null, "WaitPeriod": true, "StartTime": "2026-12-13T17:00:00", "EndTime": "2026-12-13T19:00:00", "ExposurePlan": [] },
+  { "Id": "t-m31", "Name": "M 31", "WaitPeriod": false, "StartTime": "2026-12-13T19:00:00", "EndTime": "2026-12-13T21:00:00",
+    "ExposurePlan": [
+      { "FilterName": "L", "Exposure": 60, "Count": 60 },
+      { "FilterName": "Ha", "Exposure": 300, "Count": 12 } ] },
+  { "Id": "t-m42", "Name": "M 42", "WaitPeriod": false, "StartTime": "2026-12-13T21:00:00", "EndTime": "2026-12-13T22:00:00",
+    "ExposurePlan": [ { "FilterName": "OIII", "Exposure": 300, "Count": 12 } ] },
+  { "Id": null, "Name": null, "WaitPeriod": true, "StartTime": "2026-12-13T22:00:00", "EndTime": "2026-12-13T23:30:00", "ExposurePlan": [] },
+  { "Id": "t-m31", "Name": "M 31", "WaitPeriod": false, "StartTime": "2026-12-13T23:30:00", "EndTime": "2026-12-14T04:00:00",
+    "ExposurePlan": [ { "FilterName": "SII", "Exposure": 300, "Count": 10 } ] }
+]

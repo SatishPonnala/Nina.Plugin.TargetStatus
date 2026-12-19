@@ -4,6 +4,7 @@ using NINA.Plugin.Interfaces;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer.Interfaces.Mediator;
 using Nina.Plugin.TargetStatus.Dockables;
+using Nina.Plugin.TargetStatus.NightPlanning;
 using Nina.Plugin.TargetStatus.Sequence;
 using System;
 using System.ComponentModel.Composition;
@@ -20,21 +21,27 @@ namespace Nina.Plugin.TargetStatus {
 
         [ImportingConstructor]
         public TargetStatusPlugin(IProfileService profileService, ISequenceMediator sequenceMediator, IMessageBroker messageBroker) {
-            Settings = TargetStatusSettings.ForNina(profileService);
+            var settings = TargetStatusSettings.ForNina(profileService);
             try {
                 // Fills the Target Scheduler container's block in NINA's Sequence panel.
-                sequenceMonitor = new SequenceMonitor(profileService, sequenceMediator, messageBroker, Settings);
+                sequenceMonitor = new SequenceMonitor(profileService, sequenceMediator, messageBroker, settings);
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: could not start the Target Scheduler sequence monitor: {ex}");
             }
+            try {
+                NightPlan = NightPlanViewModel.ForNina(profileService);
+            } catch (Exception ex) {
+                Logger.Error($"TargetStatus: NightPlan: could not start: {ex}");
+            }
         }
 
-        /// <summary>Bound by the Options page template ("Target Status_Options").</summary>
-        public TargetStatusSettings Settings { get; }
+        /// <summary>The Options page, bound by its template ("Target Status_Options").</summary>
+        public NightPlanViewModel NightPlan { get; }
 
         public override Task Teardown() {
             TargetStatusVM.Instance?.Dispose();
             sequenceMonitor?.Dispose();
+            NightPlan?.Dispose();
             return base.Teardown();
         }
     }

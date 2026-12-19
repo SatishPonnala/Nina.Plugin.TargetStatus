@@ -113,16 +113,17 @@ namespace Nina.Plugin.TargetStatus.Tests {
         public void Settings_DefaultsAndChangeNotification() {
             var settings = Nina.Plugin.TargetStatus.TargetStatusSettings.InMemory();
             Assert.True(settings.ShowExposure);
-            Assert.False(settings.ShowRemaining);
-            Assert.True(settings.ShowTotalRow);
+            // Everything is on by default.
+            Assert.All(typeof(Nina.Plugin.TargetStatus.TargetStatusSettings).GetProperties().Where(p => p.PropertyType == typeof(bool)),
+                       p => Assert.True((bool)p.GetValue(settings), p.Name));
 
             var changed = new List<string>();
             settings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
             settings.ShowExposure = false;
-            settings.ShowRemaining = true;
+            settings.ShowRemaining = false;
 
             Assert.False(settings.ShowExposure);
-            Assert.True(settings.ShowRemaining);
+            Assert.False(settings.ShowRemaining);
             Assert.Equal(new[] { "ShowExposure", "ShowRemaining" }, changed);
         }
 

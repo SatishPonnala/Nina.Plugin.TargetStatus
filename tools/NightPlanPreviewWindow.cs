@@ -1,0 +1,96 @@
+using Nina.Plugin.TargetStatus.NightPlanning;
+using Nina.Plugin.TargetStatus.Sequence;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Nina.Plugin.TargetStatus.Preview {
+
+    /// <summary>The plugin's real Options page (the Night Plan) with a made-up night: <c>--night-plan</c>.</summary>
+    public sealed class NightPlanPreviewWindow : Window {
+        /// <summary>What the Options template binds to.</summary>
+        public sealed record Page(NightPlanViewModel NightPlan);
+
+        public NightPlanViewModel ViewModel { get; }
+
+        public NightPlanPreviewWindow() {
+            Title = "Target Status - plugin page preview";
+            Width = 1180;
+            Height = 900;
+            SetResourceReference(BackgroundProperty, "BackgroundBrush");
+            ViewModel = new NightPlanViewModel(new SampleSource(), new TwilightCalculator(Sky), Profiles, moonCalculator: new MoonCalculator(MoonAltitude, MoonPhase),
+                targetAltitude: new TargetAltitude(Positions, (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
+                    (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15)));
+            var page = new ContentControl { Content = new Page(ViewModel), ContentTemplate = (DataTemplate)Application.Current.FindResource("Target Status_Options") };
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), Content = page };
+        }
+
+        /// <summary>Roughly the real ones; the sky is a December night's.</summary>
+        private static IReadOnlyDictionary<string, SkyPosition> Positions() => new Dictionary<string, SkyPosition> {
+            ["NGC 7380"] = new(22.79, 58.1, 30), ["M 31 panel 2"] = new(0.71, 41.3, 30, 75), ["M 42"] = new(5.59, -5.4, 30), ["M 81"] = new(9.93, 69.1, 30),
+        };
+
+        /// <summary>Sample moon: three days after new today, crossing the meridian 50 minutes later every day.</summary>
+        private static double MoonAge(DateTime t) => (t - DateTime.Today).TotalDays + 3;
+        private static double MoonAltitude(DateTime t, ObserverSite site) =>
+            12 + 55 * Math.Cos(2 * Math.PI * (t.TimeOfDay.TotalDays - 0.5 - MoonAge(t) / 29.53));
+        private static (double, bool) MoonPhase(DateTime t, ObserverSite site) {
+            double cycle = MoonAge(t) / 29.53 % 1;
+            return ((1 - Math.Cos(2 * Math.PI * cycle)) / 2, cycle < 0.5);
+        }
+
+        private static IReadOnlyList<ProfileChoice> Profiles() => new[] {
+            new ProfileChoice("home", "Gaps", true, () => new ObserverSite(31.5, -99.4, 600)),
+            new ProfileChoice("full", "Fully booked, other site", false, () => new ObserverSite(50, 8, 100)),
+            new ProfileChoice("off", "API off", false, () => new ObserverSite(31.5, -99.4, 600)),
+        };
+
+        /// <summary>Astronomical dusk 18:50 and dawn 05:55, today.</summary>
+        private static (DateTime?, DateTime?) Sky(TwilightKind kind, DateTime from, ObserverSite site) {
+            double early = kind switch { TwilightKind.Civil => 60, TwilightKind.Nautical => 30, _ => 0 };
+            int drift = (from.Date - DateTime.Today).Days; // a minute a day
+            return (from.Date.AddHours(18).AddMinutes(50 - early + drift), from.Date.AddDays(1).AddHours(5).AddMinutes(55 + early + drift));
+        }
+
+        private sealed class SampleSource : INightPlanSource {
+            public async Task<NightPlanSourceResult> GetPlanAsync(string activeProfileId, string profileId, DateTime start, CancellationToken token) {
+                await Task.Delay(700, token);
+                if (profileId == "off") { throw new NightPlanException("Target Scheduler's API is off for the active profile. Turn it on in Target Scheduler: profile preferences → API Preferences (Target Scheduler 5.9.6 or later)."); }
+                var entries = new List<ForecastEntry>();
+                var at = start.Date.AddHours(18).AddMinutes(50);
+                void Visit(string target, string project, params (string Filter, int Exposure, int Count)[] plan) {
+                    var begin = at;
+                    var list = new List<PlannedExposure>();
+                    foreach (var p in plan) { list.Add(new PlannedExposure(p.Filter, p.Exposure, p.Count)); at = at.AddSeconds(p.Exposure * p.Count); }
+                    entries.Add(new ForecastEntry(target, false, begin, at, null, target, project, list));
+                }
+                void Wait(int minutes) { entries.Add(new ForecastEntry("Wait", true, at, at.AddMinutes(minutes), null)); at = at.AddMinutes(minutes); }
+
+                int day = (start.Date - DateTime.Today).Days;
+                at = at.AddMinutes(day);
+                bool gaps = profileId == "home";
+                if (gaps && day % 7 == 4) { return new NightPlanSourceResult(entries, "Sample data", "5.11.0.0"); } // an empty night
+                if (gaps) { Wait(35); }
+                Visit("NGC 7380", "Wizard nebula", ("SII", 300, 10), ("Ha", 300, 10), ("OIII", 300, 10));
+                if (gaps) { Wait(50 + 20 * Math.Abs(day % 3)); }
+                Visit("M 31 panel 2", "Andromeda mosaic with a long name", ("L", 60, 45), ("R", 60, 15), ("G", 60, 15), ("B", 60, 15));
+                Visit("M 42", "Orion", ("Ha", 300, 12), ("L", 10, 30));
+                if (gaps) { Wait(25); }
+                Visit("NGC 7380", "Wizard nebula", ("Ha", 600, 4));
+                Visit("M 81", "Galaxies", ("L", 120, 30), ("Dualband", 300, gaps ? 4 : 53));
+                // Made-up reasons for each wait and for the end, in TS's words.
+                var checks = entries.Where(e => e.IsWait).Select(e => e.Start).Append(at).Select(t => new PlannerCheck(t, new[] {
+                    new TargetReason("NGC 7380", "Wizard nebula", t.Hour is >= 21 and < 23 ? "moon avoidance" : "candidate later"),
+                    new TargetReason("M 31 panel 2", "Andromeda mosaic", t < start.Date.AddHours(22) ? "not yet visible" : "max altitude"),
+                    new TargetReason("M 42", "Orion", t.Hour is >= 18 and < 21 ? "not yet visible" : "complete"),
+                    new TargetReason("M 81", "Galaxies", "not yet visible"), new TargetReason("M 45", "Pleiades", "complete"),
+                })).ToList();
+                return new NightPlanSourceResult(entries, "Sample data", "5.11.0.0") { Checks = checks };
+            }
+        }
+    }
+}

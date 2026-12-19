@@ -4,9 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables"
     xmlns:ninactrl="clr-namespace:NINA.CustomControlLibrary;assembly=NINA.CustomControlLibrary"
+    xmlns:night="clr-namespace:Nina.Plugin.TargetStatus.NightPlanning"
     xmlns:ts="clr-namespace:Nina.Plugin.TargetStatus">
 
-    <!-- Display settings editor. Used inline in the panel (gear button) and on the plugin's Options page. -->
+    <!-- Display settings editor, shown in the panel while its gear button is on. -->
     <DataTemplate x:Key="TargetStatus_SettingsEditor" DataType="{x:Type ts:TargetStatusSettings}">
         <StackPanel>
             <StackPanel.Resources>
@@ -41,41 +42,9 @@
         </StackPanel>
     </DataTemplate>
 
-    <!-- Settings for the Target Scheduler container's block in NINA's Sequence panel (plugin Options page). -->
-    <DataTemplate x:Key="TargetStatus_SequenceSettingsEditor" DataType="{x:Type ts:TargetStatusSettings}">
-        <StackPanel>
-            <StackPanel.Resources>
-                <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-                    <Setter Property="Margin" Value="0,2,16,2" />
-                    <Setter Property="MinWidth" Value="110" />
-                    <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
-                </Style>
-                <Style TargetType="TextBlock">
-                    <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
-                </Style>
-            </StackPanel.Resources>
-            <WrapPanel>
-                <CheckBox Content="Conditions and triggers" IsChecked="{Binding SeqShowConditions}"
-                          ToolTip="Show each container's loop conditions and triggers as rows" />
-                <CheckBox Content="Hide disabled items" IsChecked="{Binding SeqHideDisabled}" />
-                <CheckBox Content="Collapse finished containers" IsChecked="{Binding SeqCollapseFinished}"
-                          ToolTip="Fold a container away when it finishes, to keep the night's list short" />
-            </WrapPanel>
-            <TextBlock Text="Display only: the plugin reads the sequence; folding a row never changes the Advanced Sequencer."
-                       FontSize="11" Opacity="0.6" Margin="0,8,0,0" TextWrapping="Wrap" />
-        </StackPanel>
-    </DataTemplate>
-
-    <!-- Plugins → Target Status options page. NINA finds it by key: "<plugin name>_Options"; DataContext is the plugin. -->
+    <!-- Plugins → Target Status options page: the Night Plan. NINA finds it by key: "<plugin name>_Options"; DataContext is the plugin. -->
     <DataTemplate x:Key="Target Status_Options">
-        <StackPanel Margin="0,4">
-            <TextBlock Text="Target Status panel" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4"
-                       Foreground="{DynamicResource PrimaryBrush}" />
-            <ContentControl Content="{Binding Settings}" ContentTemplate="{StaticResource TargetStatus_SettingsEditor}" />
-            <TextBlock Text="Target Scheduler container in the Sequence panel" FontSize="14" FontWeight="SemiBold" Margin="0,14,0,4"
-                       Foreground="{DynamicResource PrimaryBrush}" />
-            <ContentControl Content="{Binding Settings}" ContentTemplate="{StaticResource TargetStatus_SequenceSettingsEditor}" />
-        </StackPanel>
+        <night:NightPlanView DataContext="{Binding NightPlan}" />
     </DataTemplate>
 
     <!--

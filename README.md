@@ -7,8 +7,9 @@ It also fills the **Target Scheduler Container** in NINA's own Sequence panel, w
 TS's event containers, the steps it has run and the plan running now, with a spinner on what is running and a tick on
 everything that has finished.
 
+The **Night Plan** on its page (Plugins → Target Status → **Target Preview** tab) shows TS's plan for any night as a Gantt chart, so gaps are easy to spot.
+
 It only reads. It never changes the sequence or TS's data, and it doesn't reference TS at compile time.
-It depends only on TS's SQLite schema and its message-broker topics.
 
 ## Versions
 
@@ -52,9 +53,9 @@ to float as its own window. The Target Scheduler block appears in the Imaging ta
   doesn't always announce the end of a session, the status also drops out of Imaging when NINA raises
   `SequenceFinished`, when a 30 s check finds no advanced sequence running, or when the plan's end time (from
   `TargetStart`) is more than 5 minutes past with no new target. A new image of the current target restores Imaging.
-- **Display settings:** the gear in the panel's title bar (or Options → Plugins → Target Status) chooses which columns
+- **Display settings:** the gear in the panel's title bar chooses which columns
   to show (Exposure, Desired, Acquired, Accepted, Remaining, progress bar) and whether to show the Total row and footer.
-  Filter and % complete are always shown. Settings are saved per NINA profile.
+  Filter and % complete are always shown. Everything is on by default; changes are saved per NINA profile.
 - **Failure handling:** every error is logged and shown as "Progress unavailable: …" in the panel. Nothing is thrown
   into NINA's message broker or image pipeline.
 
@@ -77,8 +78,9 @@ looks up, so that block shows TS's night right in the sequence tree:
     and the rest go under "Other targets". **Turn the API on** in TS → profile preferences → API Preferences; the block
     says so when it's off. Fetched when the sequence starts, when the block first appears and when TS switches target
     (`NewTargetStart`), at most once every 5 minutes, plus on demand with **Refresh plan**. Each fetch keeps the part
-    of the night that already ended. Note TS 5.11's known issue: running a preview advances the filter cadence of the
-    targets it selects, which can affect TS's next run; the fetch limits above keep that small.
+    of the night that already ended. A TS 5.11 preview saves nothing to TS's database, but it does reset TS's in-memory
+    dither state and can advance its in-memory filter rotation; the fetch limits above keep that small. TS before 5.9.6
+    (NINA 3.2) or 5.10.4 (NINA 3.3) also saved the advanced filter cadence to the database.
   - **the whole plan per filter:** TS's preview splits a target's night into visits, each with its own exposure list
     (often one filter per visit), so the plugin sums every visit tonight per filter and exposure length. The target
     row shows that total ("R 20×60s · G 20×60s · B 20×60s"), and under it one row per filter ("60s", plan 20,
@@ -110,8 +112,7 @@ leave items marked running after a stop, and those show as not started), a tick 
 chevron if skipped, a faint ring if not started; disabled items are dimmed. Rows show start time and duration. Chevrons
 fold the block's own rows only, never the sequence.
 
-**Settings** (Options → Plugins → Target Status): show conditions and triggers, hide disabled items, collapse
-containers as they finish. Saved per NINA profile.
+Conditions and triggers are shown, disabled items are hidden, and containers fold away as they finish.
 
 **How it updates (no polling):** TS is read by property name (no compile-time reference, verified with TS 5.11).
 When NINA first draws the block, the plugin subscribes to the change notifications of TS's own objects:
@@ -126,6 +127,50 @@ rather than a ticking elapsed time, and a planned target turns "skipped" at the 
 Subscriptions are dropped on plugin teardown; they don't keep a replaced sequence alive.
 If a later TS version ships its own `TargetSchedulerContainer_Mini`, whichever dictionary NINA merges last wins.
 
+## Night Plan
+
+Options → Plugins → Target Status. Choose a profile, date, start time (filled in with that night's
+dusk, or 18:00 if there is none) and which twilight counts as dark, then **Run Preview**. The chart has one lane per
+target with a colour per filter, a lane for gaps (hatched), twilight shading, and the moon's altitude behind the bars
+with moonrise and moonset times (the **Moon altitude** button hides or shows it). Above each target's bar is its altitude curve (0° at the bar) with its highest point and its
+rise and set times; hover over it for the altitude at that moment. The curve is green where the target is within its
+project's minimum and maximum altitude in TS, and grey elsewhere. Under each
+target's name is its angle from the moon, "Moon 84°": the smallest while the target is being imaged with the moon up, or
+"(down)" if the moon is below the horizon all that time. Hover over the curve for the angle at that moment. Other TS rules (custom horizon, meridian window, moon) aren't drawn,
+so green doesn't promise that TS can image it then. Below it are the totals and a list of gaps.
+
+For several nights, set an **End date** (the evening of the last night, up to 31 nights). The page then also shows one row
+per night with its moon phase, coloured by target with gaps hatched, with its gap time at the end of the row, plus totals; click a night to see its details below.
+Every night starts at its own dusk. A start time you type or set with **Now** is for the first night only; the later nights still start at their own dusk.
+
+- **The plan is TS's own.** It comes from the same local API as above
+  (`GET /ts/v0/profiles/{id}/preview?startTime=…`), so the API must be on in the **active** profile's TS preferences.
+  The plugin only lays out the result and works out the gaps; it makes no planning decisions.
+- **Read-only.** It needs TS 5.9.6 or later (NINA 3.2) or 5.10.4 or later (NINA 3.3), because earlier previews wrote
+  to TS's database. Previews also run while a sequence is running. TS shares some memory between a
+  preview and its live run (dither count, smart-exposure filter rotation), so a dither or the filter order can shift once.
+- **Nights in a range build on each other.** Exposures planned for one night count as taken (and accepted) on the next, so
+  a finished target stops appearing and TS gives the time to others. TS's API can't do this: it reloads the saved progress
+  for every preview. So for a range the plugin runs TS's own `PreviewPlanner` inside NINA, through reflection, and gives
+  it the same in-memory project list night after night ([TsPlannerRange.cs](TargetStatus/NightPlanning/TsPlannerRange.cs)).
+  Targets are marked as a preview, as TS's API does, so nothing is saved. If a TS version doesn't allow this, the page
+  falls back to the API, plans every night from the saved progress, and says so.
+- **Why a gap is there.** TS's planner keeps a report of each look it takes: every target's state then ("not yet visible",
+  "moon avoidance", "complete", "max altitude", "meridian window" and so on). TS's API doesn't return it, so the page runs TS's
+  planner directly for single nights too, and shows, for each gap, the targets grouped by TS's reason, under the gap in the
+  list and in its tooltip. These are TS's words, from the wait (or stop) that left the time empty. The report isn't part
+  of TS's API: if a TS version changes it, or the API has to be used, gaps simply have no reasons from TS.
+- Nights are planned one at a time. If you cancel, the finished nights are still shown.
+- **Location:** TS always plans with the active profile's location. For a profile at another site the page says so; make
+  that profile active to get a correct plan.
+- **Cancel** stops waiting. TS finishes the calculation in the background.
+- **Partial plans:** if TS's planner fails part-way it returns the plan up to that point with no error, which shows here
+  as one long gap until dawn. If a gap looks wrong, check TS's log.
+- **It's an estimate.** Every plan is assumed to take exactly its planned time: no autofocus, flips or rejected images.
+
+The code is in [NightPlanning](TargetStatus/NightPlanning). Dusk, dawn, the moon and the altitudes come from NINA's `AstroUtil`; the chart uses
+the OxyPlot that ships with NINA.
+
 ## Panel template
 
 NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view model full type name>_Dockable`
@@ -134,6 +179,8 @@ NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view mod
 
 ## If TS changes
 
+- Planner change: if multi-night plans fall back to the API, NINA's log says why. The TS members used are all in
+  [TsPlannerRange.cs](TargetStatus/NightPlanning/TsPlannerRange.cs).
 - Schema change: update the SQL in [TsDatabase.cs](TargetStatus/Data/TsDatabase.cs).
 - Container change (property names `SchedulerProgress`, `ProgressItemList`, the `…Container` event containers): update
   `TargetSchedulerAdapter` in [SequenceTreeBuilder.cs](TargetStatus/Sequence/SequenceTreeBuilder.cs).
@@ -151,6 +198,9 @@ resource keys. Use it to check the panel's look without starting NINA or Target 
 dotnet run --project tools -c Release          # red theme (sampled from NINA)
 dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3 Light
 ```
+
+`dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
+on sample nights: one with gaps, one fully booked and one with the API off.
 
 The right-hand "Preview controls" panel switches colour schema and sample target, changes the scheduler
 status, and simulates image saves, grading, filter changes and a database error. Its "Sequence rows" tab shows the

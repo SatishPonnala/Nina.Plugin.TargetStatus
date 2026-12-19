@@ -157,9 +157,16 @@ namespace Nina.Plugin.TargetStatus.Sequence {
             $"http://localhost:{port}/ts/v0/profiles/{Uri.EscapeDataString(profileId)}/preview" +
             $"?startTime={Uri.EscapeDataString(startTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture))}";
 
-        private static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(60) };
+        internal static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-        public static async Task<List<ForecastEntry>> FetchAsync(int port, string profileId, DateTime startTime, CancellationToken token) {
+        /// <summary>TS's version, e.g. "5.11.0.0".</summary>
+        internal static async Task<string> FetchVersionAsync(HttpClient http, int port, CancellationToken token) =>
+            (await http.GetStringAsync($"http://localhost:{port}/ts/v0/version", token).ConfigureAwait(false)).Trim().Trim('"');
+
+        public static Task<List<ForecastEntry>> FetchAsync(int port, string profileId, DateTime startTime, CancellationToken token) =>
+            FetchAsync(Http, port, profileId, startTime, token);
+
+        internal static async Task<List<ForecastEntry>> FetchAsync(HttpClient http, int port, string profileId, DateTime startTime, CancellationToken token) {
             using var response = await http.GetAsync(PreviewUrl(port, profileId, startTime), token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var json = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
@@ -167,14 +174,14 @@ namespace Nina.Plugin.TargetStatus.Sequence {
 
             // The preview names targets only: put each under its project (read-only API calls, no side effects).
             try {
-                var map = await FetchTargetProjectsAsync(port, profileId, token).ConfigureAwait(false);
+                var map = await FetchTargetProjectsAsync(http, port, profileId, token).ConfigureAwait(false);
                 return entries.Select(e => e.TargetId != null && map.TryGetValue(e.TargetId, out var p) ? e.WithProject(p) : e).ToList();
-            } catch {
+            } catch when (!token.IsCancellationRequested) {
                 return entries; // projects then come from TS's own log where the target has run
             }
         }
 
-        private static async Task<Dictionary<string, string>> FetchTargetProjectsAsync(int port, string profileId, CancellationToken token) {
+        private static async Task<Dictionary<string, string>> FetchTargetProjectsAsync(HttpClient http, int port, string profileId, CancellationToken token) {
             string root = $"http://localhost:{port}/ts/v0";
             string projects = await http.GetStringAsync($"{root}/profiles/{Uri.EscapeDataString(profileId)}/projects", token).ConfigureAwait(false);
             // Collect each active project's targets first (async), then parse synchronously.

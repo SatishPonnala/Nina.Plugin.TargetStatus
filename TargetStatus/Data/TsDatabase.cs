@@ -8,6 +8,9 @@ namespace Nina.Plugin.TargetStatus.Data {
 
     public sealed record TsApiSettings(bool Enabled, int Port);
 
+    /// <summary>As stored by TS; the epoch code is NINA's <c>Epoch</c>. The altitude limits are the project's (maximum 0: none).</summary>
+    public sealed record TsCoordinates(double RaHours, double DecDegrees, int EpochCode, double MinAltitude, double MaxAltitude);
+
     public sealed class TsDatabaseException : Exception {
         public TsDatabaseException(string message, Exception inner = null) : base(message, inner) { }
     }
@@ -72,6 +75,69 @@ LIMIT 1";
                 return null; // Target Scheduler older than 5.9: no API
             } catch (Exception ex) {
                 throw new TsDatabaseException($"Could not read Target Scheduler API settings: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>Coordinates and altitude limits of every target, by target GUID.</summary>
+        public Dictionary<string, TsCoordinates> LoadCoordinates() {
+            var map = new Dictionary<string, TsCoordinates>(StringComparer.OrdinalIgnoreCase);
+            try {
+                using var conn = Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT t.guid, t.ra, t.dec, t.epochcode, IFNULL(p.minimumaltitude, 0), IFNULL(p.maximumAltitude, 0)
+FROM target t
+JOIN project p ON p.Id = t.projectid
+WHERE t.guid IS NOT NULL AND t.ra IS NOT NULL AND t.dec IS NOT NULL";
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) {
+                    map[Convert.ToString(r.GetValue(0))] = new TsCoordinates(Convert.ToDouble(r.GetValue(1)), Convert.ToDouble(r.GetValue(2)), Convert.ToInt32(r.GetValue(3)),
+                        Convert.ToDouble(r.GetValue(4)), Convert.ToDouble(r.GetValue(5)));
+                }
+                return map;
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler's target coordinates: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Target GUID → its enabled exposure plans with their counts, for every target of one NINA profile. A copied
+        /// profile keeps its targets' GUIDs, so without the profile the same target would be counted twice.
+        /// </summary>
+        public Dictionary<string, List<ExposurePlanRow>> LoadAllPlans(string profileId) {
+            var map = new Dictionary<string, List<ExposurePlanRow>>(StringComparer.OrdinalIgnoreCase);
+            try {
+                using var conn = Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT t.guid, ep.Id,
+       et.filtername,
+       CASE WHEN ep.exposure < 0 THEN et.defaultexposure ELSE ep.exposure END,
+       IFNULL(ep.desired, 0), IFNULL(ep.acquired, 0), IFNULL(ep.accepted, 0)
+FROM exposureplan ep
+JOIN exposuretemplate et ON et.Id = ep.exposureTemplateId
+JOIN target t ON t.Id = ep.targetid
+JOIN project p ON p.Id = t.projectid
+WHERE t.guid IS NOT NULL
+  AND lower(p.profileId) = lower(@profileId)
+  AND IFNULL(ep.enabled, 1) = 1
+ORDER BY ep.Id";
+                cmd.Parameters.AddWithValue("@profileId", profileId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) {
+                    string guid = Convert.ToString(r.GetValue(0));
+                    if (!map.TryGetValue(guid, out var rows)) { map[guid] = rows = new List<ExposurePlanRow>(); }
+                    rows.Add(new ExposurePlanRow(
+                        Id: Convert.ToInt32(r.GetValue(1)),
+                        FilterName: r.GetString(2),
+                        ExposureSeconds: r.IsDBNull(3) ? 0 : Convert.ToDouble(r.GetValue(3)),
+                        Desired: Convert.ToInt32(r.GetValue(4)),
+                        Acquired: Convert.ToInt32(r.GetValue(5)),
+                        Accepted: Convert.ToInt32(r.GetValue(6))));
+                }
+                return map;
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler's exposure plans: {ex.Message}", ex);
             }
         }
 

@@ -161,7 +161,7 @@ namespace Nina.Plugin.TargetStatus.Sequence {
     /// to rebuild. Never changes the sequence.
     /// </summary>
     public sealed class SequenceMonitor : IDisposable {
-        /// <summary>Automatic forecasts at most this often: TS's preview advances its filter cadence (TS 5.11 known issue).</summary>
+        /// <summary>Automatic forecasts at most this often: each one is a full planner run in TS and touches its in-memory dither and rotation state.</summary>
         private static readonly TimeSpan ForecastMinInterval = TimeSpan.FromMinutes(5);
 
         private readonly IProfileService profileService;

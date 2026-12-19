@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCompany("Satish Ponnala")]
 [assembly: AssemblyProduct("Target Status")]
 [assembly: AssemblyCopyright("Copyright © 2026 Satish Ponnala")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 
 // Built against NINA 3.2.0.9001 (.NET 8); also loads on NINA 3.3.
 [assembly: AssemblyMetadata("MinimumApplicationVersion", "3.2.0.9001")]
@@ -26,7 +26,10 @@ using System.Runtime.InteropServices;
 
 Also fills the Target Scheduler Container in NINA's Imaging-tab Sequence panel, which Target Scheduler leaves empty: tonight's plan (from Target Scheduler's preview API), its event containers, the steps it has run and the plan running now, with a spinner on what is running, a tick on what has finished, and start times and durations.
 
+The plugin's page shows the Night Plan: a Gantt chart of Target Scheduler's preview for one or more nights, with the gaps and the moon.
+
 Reads the Target Scheduler database read-only and listens to Target Scheduler's message-broker topics. The plugin never changes the sequence or Target Scheduler's data, and has no compile-time dependency on Target Scheduler.")]
 [assembly: ComVisible(false)]
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows7.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Nina.Plugin.TargetStatus.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Nina.Plugin.TargetStatus.Preview")]
