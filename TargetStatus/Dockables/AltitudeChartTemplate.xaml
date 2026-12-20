@@ -1,0 +1,10 @@
+<ResourceDictionary
+    x:Class="Nina.Plugin.TargetStatus.Dockables.AltitudeChartTemplate"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables">
+
+    <DataTemplate DataType="{x:Type local:AltitudeChartVM}">
+        <local:AltitudeChartView />
+    </DataTemplate>
+</ResourceDictionary>

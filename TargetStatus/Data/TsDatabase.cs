@@ -100,6 +100,30 @@ WHERE t.guid IS NOT NULL AND t.ra IS NOT NULL AND t.dec IS NOT NULL";
             }
         }
 
+        /// <summary>One target's coordinates and its project's altitude limits, found the same way as <see cref="LoadTarget"/>.</summary>
+        public TsCoordinates LoadTargetSky(string profileId, string projectName, string targetName) {
+            if (!File.Exists(path)) { throw new TsDatabaseException($"Target Scheduler database not found: {path}"); }
+            try {
+                using var conn = Open();
+                var (targetId, _, _) = FindTarget(conn, profileId, projectName, targetName);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT t.ra, t.dec, t.epochcode, IFNULL(p.minimumaltitude, 0), IFNULL(p.maximumAltitude, 0)
+FROM target t
+JOIN project p ON p.Id = t.projectid
+WHERE t.Id = @id";
+                cmd.Parameters.AddWithValue("@id", targetId);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read() || r.IsDBNull(0) || r.IsDBNull(1)) { throw new TsDatabaseException($"Target '{targetName}' has no coordinates"); }
+                return new TsCoordinates(Convert.ToDouble(r.GetValue(0)), Convert.ToDouble(r.GetValue(1)), Convert.ToInt32(r.GetValue(2)),
+                                         Convert.ToDouble(r.GetValue(3)), Convert.ToDouble(r.GetValue(4)));
+            } catch (TsDatabaseException) {
+                throw;
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler's target coordinates: {ex.Message}", ex);
+            }
+        }
+
         /// <summary>
         /// Target GUID → its enabled exposure plans with their counts, for every target of one NINA profile. A copied
         /// profile keeps its targets' GUIDs, so without the profile the same target would be counted twice.

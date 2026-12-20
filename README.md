@@ -1,4 +1,4 @@
-﻿# Target Status (NINA plugin)
+# Target Status (NINA plugin)
 
 An Imaging-tab panel that shows per-filter progress for the target that Target Scheduler (TS) is imaging:
 Filter, Exposure, Desired, Acquired, Accepted and % Complete, plus a Total row. The filter in use is highlighted.
@@ -8,6 +8,8 @@ TS's event containers, the steps it has run and the plan running now, with a spi
 everything that has finished.
 
 The **Night Plan** on its page (Plugins → Target Status → **Target Preview** tab) shows TS's plan for any night as a Gantt chart, so gaps are easy to spot.
+
+A second Imaging-tab panel, **Target Altitude**, charts tonight's altitude of the current target.
 
 It only reads. It never changes the sequence or TS's data, and it doesn't reference TS at compile time.
 
@@ -126,6 +128,24 @@ subscriptions to what is now shown. Nothing runs while nothing changes, so a run
 rather than a ticking elapsed time, and a planned target turns "skipped" at the next change after its window passes.
 Subscriptions are dropped on plugin teardown; they don't keep a replaced sequence alive.
 If a later TS version ships its own `TargetSchedulerContainer_Mini`, whichever dictionary NINA merges last wins.
+
+## Target Altitude panel
+
+Imaging tab → add **Target Altitude** from the panel menu. It follows the target in TS's TargetStart and WaitStart
+messages (coordinates and project altitude limits read from TS's database). Until TS says anything, it uses the target
+and coordinates of the last saved image, so it also works for ordinary sequences.
+
+The chart runs from an hour before civil dusk to an hour after civil dawn:
+
+- Time and altitude axes with labels. Daylight and each twilight are shaded. Faint dotted guides at 30° and 60°.
+- The target's curve, coloured as in Target Preview: green with a fill below it within the project's altitude limits, grey elsewhere.
+- The moon's curve (the moon button at the top right hides it) and, if the profile has one, the custom horizon at the target's azimuth.
+- A dot on the highest point, and a dot labelled with the stop time where TS's plan for the target ends while it is imaging it (both in the theme's text colour).
+- A dashed vertical line marked "Now" at the current time, moving every minute.
+- The moon's distance from the target now, beside the target's name.
+- Hover the target's curve for the time, altitude, horizon, and the moon's distance and altitude; hover the moon's curve for the moon's altitude and distance from the target. Drop lines run from the hovered point to both axes.
+
+It is display only. TS also applies rules that aren't drawn, such as the meridian window and moon avoidance.
 
 ## Night Plan
 

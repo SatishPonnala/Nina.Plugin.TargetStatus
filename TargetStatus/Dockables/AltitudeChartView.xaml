@@ -1,0 +1,66 @@
+<UserControl
+    x:Class="Nina.Plugin.TargetStatus.Dockables.AltitudeChartView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:oxy="http://oxyplot.org/wpf"
+    xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables"
+    xmlns:plan="clr-namespace:Nina.Plugin.TargetStatus.NightPlanning">
+    <UserControl.Resources>
+        <!-- Hover: dashed drop lines from the point to both axes, and the details in a popup beside the pointer
+             (a popup can extend past the panel, so the text is never cut off). -->
+        <ControlTemplate x:Key="Tracker">
+            <Grid>
+                <oxy:TrackerControl Position="{Binding Position}" LineExtents="{Binding Converter={x:Static local:AltitudeChartView.DropLines}}"
+                                    BorderThickness="0" Background="Transparent" LineStroke="{DynamicResource PrimaryBrush}" LineDashArray="3,3" ShowPointer="False" />
+                <Popup IsOpen="True" Placement="Relative" AllowsTransparency="True" IsHitTestVisible="False" Focusable="False" Unloaded="TrackerPopup_Unloaded"
+                       HorizontalOffset="{Binding Position.X, Converter={x:Static local:AltitudeChartView.Beside}}"
+                       VerticalOffset="{Binding Position.Y, Converter={x:Static local:AltitudeChartView.Beside}}">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource SecondaryBackgroundBrush}" IsHitTestVisible="False">
+                        <TextBlock Text="{Binding Text}" Margin="8,6" Foreground="{DynamicResource PrimaryBrush}" />
+                    </Border>
+                </Popup>
+            </Grid>
+        </ControlTemplate>
+        <!-- An icon switch showing tonight's moon phase; dim while off. -->
+        <Style x:Key="MoonToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="Transparent">
+                            <ContentPresenter x:Name="Label" Margin="4" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.55" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Edge" Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" />
+                                <Setter TargetName="Label" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <DockPanel Margin="2,0,2,4">
+            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MoonToggle}" IsChecked="{Binding ShowMoon}" ToolTip="Show or hide the moon's curve">
+                <plan:MoonIcon Width="18" Height="18" Moon="{Binding Moon}" />
+            </ToggleButton>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding MoonDistance}" Margin="16,0,8,0" VerticalAlignment="Center" Opacity="0.75" Foreground="{DynamicResource PrimaryBrush}" />
+            <TextBlock Text="{Binding Night.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" />
+        </DockPanel>
+        <oxy:PlotView x:Name="Chart" Grid.Row="1" MinHeight="180" Background="Transparent" DefaultTrackerTemplate="{StaticResource Tracker}" />
+        <TextBlock Grid.Row="1" Text="{Binding Message}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Opacity="0.75"
+                   Foreground="{DynamicResource PrimaryBrush}" />
+    </Grid>
+</UserControl>

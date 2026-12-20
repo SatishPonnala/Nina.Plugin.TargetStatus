@@ -40,6 +40,7 @@ namespace Nina.Plugin.TargetStatus {
 
         public override Task Teardown() {
             TargetStatusVM.Instance?.Dispose();
+            AltitudeChartVM.Instance?.Dispose();
             sequenceMonitor?.Dispose();
             NightPlan?.Dispose();
             return base.Teardown();
