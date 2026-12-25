@@ -225,6 +225,17 @@ namespace Nina.Plugin.TargetStatus.Sequence {
         #region Target Scheduler night forecast
 
         private TsForecast forecast = TsForecast.Empty("waiting for Target Scheduler");  // UI thread only
+
+        /// <summary>The night's plan as last fetched from Target Scheduler (UI thread). The session chart draws what is still to come from it.</summary>
+        internal TsForecast Forecast => forecast;
+
+        /// <summary>Raised on the UI thread when <see cref="Forecast"/> is replaced.</summary>
+        internal event EventHandler ForecastChanged;
+
+        private void SetForecast(TsForecast next) {
+            forecast = next;
+            try { ForecastChanged?.Invoke(this, EventArgs.Empty); } catch (Exception ex) { Logger.Warning($"TargetStatus: forecast listener failed: {ex.Message}"); }
+        }
         private DateTime? forecastLastAttempt;                                          // UI thread only
         private int forecastBusy;
 
@@ -258,7 +269,7 @@ namespace Nina.Plugin.TargetStatus.Sequence {
                 } finally {
                     Interlocked.Exchange(ref forecastBusy, 0);
                 }
-                OnUiThread(() => { forecast = next; InvalidateAll(); });
+                OnUiThread(() => { SetForecast(next); InvalidateAll(); });
             });
         }
 
@@ -271,7 +282,7 @@ namespace Nina.Plugin.TargetStatus.Sequence {
 
         private void OnProfileChanged(object sender, EventArgs e) {
             OnUiThread(() => {
-                forecast = TsForecast.Empty("waiting for Target Scheduler");
+                SetForecast(TsForecast.Empty("waiting for Target Scheduler"));
                 forecastLastAttempt = null;
                 InvalidateAll();
             });

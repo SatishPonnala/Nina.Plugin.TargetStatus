@@ -1,0 +1,11 @@
+<ResourceDictionary
+    x:Class="Nina.Plugin.TargetStatus.Dockables.SessionChartTemplate"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables">
+
+    <!-- NINA's PaneTemplateSelector looks plugin panels up by "<view model full type name>_Dockable". -->
+    <DataTemplate x:Key="Nina.Plugin.TargetStatus.Dockables.SessionChartVM_Dockable" DataType="{x:Type local:SessionChartVM}">
+        <local:SessionChartView />
+    </DataTemplate>
+</ResourceDictionary>

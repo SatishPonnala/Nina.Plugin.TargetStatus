@@ -68,5 +68,19 @@ namespace Nina.Plugin.TargetStatus.Tests {
             var calc = new CompletionCalculator(true, new CompletionSettings());
             Assert.Equal(0, calc.PercentComplete(new ExposurePlanRow[0]));
         }
+
+        [Fact]
+        public void GoalLine_ShowsCapturedSubs_WhileGradingHasNotStarted_AndAcceptedOnceItHas() {
+            var plans = new[] {
+                new ExposurePlanRow(1, "Ha", 300, 100, 70, 0),   // below TS's 80% delay: nothing graded yet
+                new ExposurePlanRow(2, "OIII", 300, 60, 55, 40),
+            };
+            var graded = Nina.Plugin.TargetStatus.Dockables.SessionChartVM.GoalLine(new TargetProgress("P", "T", true, new CompletionSettings(), plans));
+            Assert.StartsWith("Goal: Ha 70/100 captured · OIII 40/60 accepted · ", graded);
+
+            var ungraded = Nina.Plugin.TargetStatus.Dockables.SessionChartVM.GoalLine(new TargetProgress("P", "T", false, new CompletionSettings(), plans));
+            Assert.StartsWith("Goal: Ha 70/100 · OIII 55/60 · ", ungraded);
+            Assert.Null(Nina.Plugin.TargetStatus.Dockables.SessionChartVM.GoalLine(new TargetProgress("P", "T", true, new CompletionSettings(), new ExposurePlanRow[0])));
+        }
     }
 }

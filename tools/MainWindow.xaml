@@ -251,6 +251,10 @@
                                         <TextBlock Style="{StaticResource SectionLabel}" Text="Sample target" />
                                         <ListBox x:Name="SampleBox" Style="{StaticResource NinaList}" SelectionChanged="SampleBox_SelectionChanged" />
 
+                                        <TextBlock Style="{StaticResource SectionLabel}" Text="Session Timeline panel" />
+                                        <Button Style="{StaticResource NinaButton}" Content="Open the Session Timeline simulator…" Click="SessionSimulator_Click"
+                                                ToolTip="The panel on a simulated night: scenarios, a clock you can play or drag, and buttons to act at 'now'" />
+
                                         <TextBlock Style="{StaticResource SectionLabel}" Text="Scheduler status" />
                                         <UniformGrid Columns="2">
                                             <Button Style="{StaticResource NinaButton}" Content="Imaging" Margin="0,0,2,4" Click="Imaging_Click" />

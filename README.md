@@ -11,6 +11,9 @@ The **Night Plan** on its page (Plugins → Target Status → **Target Preview**
 
 A second Imaging-tab panel, **Target Altitude**, charts tonight's altitude of the current target.
 
+A third, **Session Timeline**, charts what actually happened tonight, on the same kind of chart as the Night Plan:
+every frame, every slew, autofocus, flip and wait, unsafe periods and gaps, with Target Scheduler's plan for the rest of the night.
+
 It only reads. It never changes the sequence or TS's data, and it doesn't reference TS at compile time.
 
 ## Versions
@@ -147,6 +150,112 @@ The chart runs from an hour before civil dusk to an hour after civil dawn:
 
 It is display only. TS also applies rules that aren't drawn, such as the meridian window and moon avoidance.
 
+## Session Timeline panel
+
+Imaging tab → add **Session Timeline** from the panel menu. Where the Night Plan shows what Target Scheduler *plans*, this
+shows what *happens*: one picture of the whole night, from dusk to dawn, that answers "what has it done, what is it doing,
+what comes next". It uses the Night Plan's colours: one colour per filter, hatching for time not imaging, the same
+twilight shading and the orange "now" line.
+
+- **Not imaging** (top lane): every stretch without a light frame, coloured by what was going on: slew, center (plate
+  solve), autofocus, meridian flip, guiding start, dither, calibration frames, camera cooling, other instructions.
+  Waits are hatched. Waiting for the safety monitor is hatched in the warning colour, and every unsafe period is shaded
+  from top to bottom, every lane and the HFR strip, with bold warning stripes, dashed edges and ⚠ signs. Dark time with nothing going on is hatched too, and its tooltip says why: the sequence wasn't running,
+  or nothing was recorded at all (NINA not running).
+- **One lane per target**, as "Target (Project)": every saved light frame in its filter's colour, each run of frames
+  outlined and named. Hover a frame for its time, HFR, stars and guiding RMS. Under each lane's name: frames so far against
+  the subs TS planned tonight ("50/115 frames · 50m"), or "45 planned" before the first. Every tooltip of a target also says
+  "Tonight: 9 of 24 planned subs (Ha 6/12 · OIII 3/12)", counted over every visit TS planned for it tonight, and the
+  target's overall goal from TS's database as it stands now ("Goal: Ha 40/60 · OIII 12/60 · 35% done"). When TS
+  grades images, each filter shows its accepted subs, or its captured ones while none are accepted yet (TS waits until
+  80% are captured before grading, by default): "Ha 70/100 captured · OIII 40/60 accepted".
+  The frame being taken now is drawn up to "now", with a dashed outline to when it will finish.
+- **Target Scheduler's plan** (the **Plan** button): what TS still plans after "now" as faint bars with a dashed outline
+  (planned waits hatched), and, under each lane, a thin line in the filter's colour for what it had planned for the time
+  already past, so plan and outcome can be compared. ⟳ asks TS for a fresh plan. The plan is the one the Target Scheduler
+  block in the Sequence panel gets (TS's API must be on).
+- **HFR** (the **HFR** button): each frame's HFR under the lanes, in its filter's colour, to spot focus drift and cloud.
+- **Humidity** (the **RH** button): a strip at the bottom with the night's relative humidity from NINA's Weather device
+  (solid blue), and a dashed line for a power box read separately, if set. Hover a line for the reading's time,
+  humidity, temperature, dew point and how far the temperature is above it (worked out from temperature and humidity when the device gives no dew point), and
+  whatever else the device reports: cloud cover, sky temperature, sky quality, wind, rain, pressure. The
+  **Humidity** figure shows the latest reading (the night's range for an earlier night); its tooltip gives each
+  source's range and last reading. Where readings stopped (NINA closed, device disconnected) the line breaks.
+- **Splitters:** drag the grip on the edge above the strips to make them taller or shorter than the lanes, and the grip
+  between the HFR and humidity strips to share their room differently. The heights are saved per NINA profile.
+- **Moon:** its phase beside the night's name ("Waxing gibbous 72% · sets 03:40") and as the icon of the moon button,
+  which shows or hides its altitude curve behind the bars (right-hand axis, with moonrise and moonset), as in the Night Plan.
+  Worked out for the active profile's site with NINA's own astronomy.
+- **Figures** above the chart (hover for details): imaging time and its share of the dark time so far, frames,
+  overhead (by kind), waiting, unsafe and idle time, average HFR, humidity, TS's next target and the dark time left.
+- **Refresh:** on every change: a frame saved, a new activity, the safety monitor changing, a new plan from TS. And
+  every 30 seconds, so "now" moves on.
+- **Earlier nights:** **Nights ▾** lists every recorded night, newest first, with its frames, exposure time and
+  targets ("Mon 21 Dec 2026 — 142 frames · 6h 10m · M 42, NGC 7380"); pick one to see it again, drawn with that night's
+  twilight and moon at the site it was imaged from. ◀ and ▶ step to the previous and next night (▶ from the last saved
+  night goes to tonight); **Tonight** returns.
+- **Live stacks** (with the [Live Stack](https://github.com/isbeorn/nina.plugin.livestack) plugin): hover a frame and its
+  tooltip shows the latest stack of that target and filter, with its frame count; click the frame to put the stack in the
+  Imaging tab's image panel (until NINA's next frame replaces it). Live Stack needs nothing set for this: the panel listens
+  to the stack updates it sends every time it adds a frame, so it only has to be running (its panel's **Start**, or a
+  start live stack instruction in the sequence), with its calibration frames set up as usual. *Save stacked lights* is not
+  needed. Each stack is also saved, up to 1600 pixels, as a JPEG in `Sessions\stacks\yyyy-MM-dd\`, so earlier
+  nights show theirs too; a click on an earlier night shows that copy.
+  **Open folder** opens the folder the nights are saved in.
+
+### Settings: Plugins → Target Status → Session Timeline
+
+The plugin's Options page has two tabs: **Night Plan** and **Session Timeline**. The second has a section per part of
+the panel's chart, saved per NINA profile. The panel's **Plan**, **HFR**, **RH** and moon buttons change the same
+settings, so what is hidden stays hidden the next time NINA starts.
+
+- **Timeline chart:** show Target Scheduler's plan; show the moon's altitude.
+- **HFR strip:** show it; its height in pixels (or drag its splitter).
+- **Humidity strip:** show it (readings are taken and saved even while it is hidden); its height; **Read every**
+  10–900 seconds (60 by default); and where humidity is read from:
+  - **Weather device** (on by default): read NINA's Weather device (Equipment → Weather), whatever is connected there,
+    such as a Pegasus power box's ObservingConditions driver; it only has to be connected. Humidity is drawn; temperature,
+    dew point and anything else it reports go in the tooltip.
+  - **Power box, read separately** (off by default), only if the power box isn't already NINA's Weather device:
+    - through **its ASCOM ObservingConditions driver**. Pegasus Unity installs one for the Ultimate Powerbox v2/v3 and the
+      Pocket Powerbox Advance. The plugin connects to it itself, alongside NINA's own connections (Unity's drivers serve
+      several programs at once), and leaves the device connected if it already was. Pick the driver from the list of
+      installed ObservingConditions drivers, or leave **Automatic** to use the first one with "Pegasus" in its name.
+      **Setup…** opens the driver's own dialog. If it can't connect, it says why and tries again two minutes later. If the
+      driver turns out to be NINA's Weather device, it is read once, there.
+    - through **NINA's Switch device**: the gauges named *Humidity*, *Temperature* and *Dew point* of the power box connected
+      in Equipment → Switch. Nothing to set up, but Pegasus's Switch driver reports whole numbers only.
+  - **Last readings** shows what each source last read, or why it read nothing (not connected, no driver, an error);
+    **Read now** reads at once.
+
+Readings are taken on a thread of their own (ASCOM drivers want an STA thread), so a slow driver never holds NINA up.
+They are kept in the night's file with the rest.
+
+How it is recorded ([Session](TargetStatus/Session)):
+
+- The plugin records from the moment NINA starts, whether or not the panel is open. A night runs from noon to noon.
+- Every 2 seconds, while an advanced sequence runs, it reads the running items: NINA's own list, plus the running
+  instructions and triggers under the running containers (autofocus, flips and dithers run as triggers, which NINA's list
+  leaves out). Each item is named by its class and display name ([ActivityClassifier.cs](TargetStatus/Session/ActivityClassifier.cs)),
+  so other plugins' instructions (Target Scheduler's, for one) are recognised without referencing them; anything unknown shows
+  as "Other" with its own name.
+- Frames come from NINA's image-saved event (light frames only; flats and darks show as calibration). The safety monitor
+  is read on the same 2-second tick and through its `IsSafeChanged` event. Target Scheduler's messages give the project
+  and the waits' targets.
+- **Saved as JSON**, one file per night: `%LOCALAPPDATA%\NINA\TargetStatus\Sessions\yyyy-MM-dd.json` (the date the
+  evening falls on). It is written on every saved frame, every minute, at the noon change of night and when NINA closes,
+  through a temporary file that replaces the old one in one step, so a crash can't leave half a file; at most the last
+  minute of activity is lost. A night with nothing done (NINA open, no sequence) writes no file.
+- **Restarts:** when NINA starts it reads tonight's file and carries on recording into it; the time it wasn't running shows
+  as "nothing recorded".
+- The file holds the frames (time, target, project, filter, exposure, HFR, stars, RMS), the activities, the unsafe periods,
+  Target Scheduler's plan, the humidity readings (time, source, device, humidity, temperature, dew point), the profile's name and the site (latitude, longitude, elevation). Twilight and the moon are
+  worked out again from the date and site when the night is shown.
+- A file that can't be read is never overwritten: it is renamed `yyyy-MM-dd.unreadable-<time>.json`, NINA's log says so,
+  and recording starts afresh.
+- Nights older than 180 days are deleted when NINA starts.
+- Read-only: it never changes the sequence, the equipment or TS's data.
+
 ## Night Plan
 
 Options → Plugins → Target Status. Choose a profile, date, start time (filled in with that night's
@@ -221,6 +330,30 @@ dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3
 
 `dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
 on sample nights: one with gaps, one fully booked and one with the API off.
+
+`dotnet run --project tools -c Release -- --session` opens the **Session Timeline simulator** (also from the main preview
+window: Preview controls → *Open the Session Timeline simulator…*). It is the plugin's real panel fed by a simulated night,
+through the plugin's own `SessionLog` and `SessionLayout`, so it shows what NINA would at any time of day:
+
+- **Scenarios:** a typical night, clouded out (unsafe, parked, TS re-plans), NINA restarted mid-night, just after dusk,
+  morning review at 09:20, a sequence stopped by an error, and *Build your own* (nothing done yet, TS has a plan).
+- **Clock:** drag the slider to any moment from 17:00 to noon (the chart shows the session as it stood then), jump by
+  15 minutes or an hour, or **Play** at ×1 to ×1800.
+- **Act now:** start exposing (target, filter and length are picked with the buttons above), slew, center, autofocus,
+  meridian flip, start guiding, TS wait, flats, park, other, stop the sequence, close NINA (nothing recorded), go unsafe or
+  safe again, and have TS re-plan from now. An action replaces the scenario from that moment on and lasts until the next one.
+- **Nights ▾** in the panel lists the nights the plugin has recorded in NINA (read-only), as it does in NINA; pick one to
+  look at it, and **Tonight** (or ▶) to go back to the simulation.
+- **Humidity:** a made-up Weather device (a power box's driver: temperature, humidity and dew point) and, when turned on in
+  the settings, a separately read power box, every minute; humidity climbs through the night and jumps while it is unsafe. **Session Timeline settings…** opens the plugin's real settings tab over these made-up
+  sources: turning a source off and the interval change the chart as they would in NINA.
+- **Live Stack running** (on by default): made-up stacks that grow with every frame, to try the tooltip pictures; a click
+  opens the stack in a window (in NINA: the image panel). The goals in the tooltips are made up too.
+- **View:** the moon's age (click through new, crescent, quarter, gibbous and full); show the night as a past night; open a night the plugin recorded in NINA
+  (`%LOCALAPPDATA%\NINA\TargetStatus\Sessions\*.json`); save the simulated record as JSON or the panel as a PNG.
+
+Command-line options for screenshots: `--theme n`, `--scenario n` (0–6, in the order above), `--at HH:mm` and `--png file.png`
+(save a picture of the panel and exit; with `--settings`, of the settings tab instead), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
 
 The right-hand "Preview controls" panel switches colour schema and sample target, changes the scheduler
 status, and simulates image saves, grading, filter changes and a database error. Its "Sequence rows" tab shows the

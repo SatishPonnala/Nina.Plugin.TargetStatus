@@ -1,0 +1,101 @@
+<Window x:Class="Nina.Plugin.TargetStatus.Preview.SessionSimulatorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dock="clr-namespace:Nina.Plugin.TargetStatus.Dockables;assembly=NINA.Plugin.TargetStatus"
+        Title="Target Status - Session Timeline simulator" Width="1400" Height="820"
+        Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource PrimaryBrush}">
+    <Window.Resources>
+        <Style x:Key="Small" TargetType="Button" BasedOn="{StaticResource NinaButton}">
+            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="Padding" Value="4,2" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" MinWidth="300" />
+            <ColumnDefinition Width="5" />
+            <ColumnDefinition Width="340" MinWidth="260" />
+        </Grid.ColumnDefinitions>
+
+        <!-- The plugin's real panel, sized like an Imaging-tab panel you can drag wider or narrower. -->
+        <HeaderedContentControl x:Name="PanelHost" Header="Session Timeline" Style="{StaticResource NinaPanel}">
+            <dock:SessionChartView x:Name="Panel" />
+        </HeaderedContentControl>
+
+        <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" ResizeDirection="Columns" Background="Transparent" />
+
+        <HeaderedContentControl Grid.Column="2" Header="Simulator" Style="{StaticResource NinaPanel}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="8,4,8,8">
+                    <TextBlock Style="{StaticResource SectionLabel}" Text="Colour schema" />
+                    <ListBox x:Name="ThemeBox" Style="{StaticResource NinaList}" SelectionChanged="ThemeBox_SelectionChanged" />
+
+                    <TextBlock Style="{StaticResource SectionLabel}" Text="Scenario" />
+                    <ListBox x:Name="ScenarioBox" Style="{StaticResource NinaList}" SelectionChanged="ScenarioBox_SelectionChanged" />
+                    <TextBlock x:Name="ScenarioText" TextWrapping="Wrap" FontSize="11" Opacity="0.75" Margin="0,4,0,0" />
+
+                    <TextBlock Style="{StaticResource SectionLabel}" Text="Clock (simulated)" />
+                    <TextBlock x:Name="ClockText" FontSize="20" FontWeight="SemiBold" />
+                    <Slider x:Name="ClockSlider" Margin="0,4,0,4" ValueChanged="ClockSlider_ValueChanged" IsMoveToPointEnabled="True"
+                            ToolTip="Drag to any time of the night: the chart shows the session as it stood then" />
+                    <UniformGrid Columns="4">
+                        <Button Style="{StaticResource Small}" Content="Dusk" Click="Dusk_Click" ToolTip="Jump to astronomical dusk" />
+                        <Button Style="{StaticResource Small}" Content="−15 m" Click="Back15_Click" />
+                        <Button Style="{StaticResource Small}" Content="+15 m" Click="Fwd15_Click" />
+                        <Button Style="{StaticResource Small}" Content="+1 h" Click="Fwd60_Click" />
+                    </UniformGrid>
+                    <DockPanel Margin="0,2,0,0">
+                        <Button x:Name="PlayButton" DockPanel.Dock="Left" Style="{StaticResource Small}" Width="80" Content="▶ Play" Click="Play_Click" />
+                        <TextBlock DockPanel.Dock="Left" Text="Speed" VerticalAlignment="Center" Margin="6,0,6,4" Opacity="0.75" />
+                        <Button x:Name="SpeedButton" Style="{StaticResource Small}" Content="×120" Click="Speed_Click"
+                                ToolTip="Simulated seconds per real second; click to change" />
+                    </DockPanel>
+                    <TextBlock x:Name="RecorderText" TextWrapping="Wrap" FontSize="11" Opacity="0.85" Margin="0,4,0,0" />
+
+                    <TextBlock Style="{StaticResource SectionLabel}" Text="Act now (replaces the script from this moment)" />
+                    <UniformGrid Columns="3">
+                        <Button x:Name="TargetButton" Style="{StaticResource Small}" Click="Target_Click" ToolTip="Target for the next exposures; click to change" />
+                        <Button x:Name="FilterButton" Style="{StaticResource Small}" Click="Filter_Click" ToolTip="Filter; click to change" />
+                        <Button x:Name="ExposureButton" Style="{StaticResource Small}" Click="Exposure_Click" ToolTip="Exposure length; click to change" />
+                    </UniformGrid>
+                    <Button Style="{StaticResource Small}" Content="▶ Start exposing (frames + dithers)" Click="Expose_Click" />
+                    <UniformGrid Columns="3">
+                        <Button Style="{StaticResource Small}" Content="Slew" Click="Slew_Click" />
+                        <Button Style="{StaticResource Small}" Content="Center" Click="Center_Click" />
+                        <Button Style="{StaticResource Small}" Content="Autofocus" Click="Focus_Click" />
+                        <Button Style="{StaticResource Small}" Content="Meridian flip" Click="Flip_Click" />
+                        <Button Style="{StaticResource Small}" Content="Start guiding" Click="Guide_Click" />
+                        <Button Style="{StaticResource Small}" Content="TS wait" Click="Wait_Click" />
+                        <Button Style="{StaticResource Small}" Content="Flats" Click="Flats_Click" />
+                        <Button Style="{StaticResource Small}" Content="Park" Click="Park_Click" />
+                        <Button Style="{StaticResource Small}" Content="Script / other" Click="Other_Click" />
+                        <Button Style="{StaticResource Small}" Content="Stop sequence" Click="Stop_Click" />
+                        <Button Style="{StaticResource Small}" Content="Close NINA" Click="Silence_Click" ToolTip="Nothing is recorded until you do something else" />
+                        <Button x:Name="UnsafeButton" Style="{StaticResource Small}" Content="Go unsafe" Click="Unsafe_Click" ToolTip="The safety monitor reports unsafe (or safe again)" />
+                    </UniformGrid>
+                    <Button Style="{StaticResource Small}" Content="Target Scheduler re-plans from now" Click="Replan_Click"
+                            ToolTip="What TS still planned, moved so it starts now (as a fresh preview would)" />
+                    <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.6" Margin="0,2,0,0"
+                               Text="Tip: an activity lasts until you pick another. Play the clock to watch it grow; a frame is saved after each exposure and its download." />
+
+                    <TextBlock Style="{StaticResource SectionLabel}" Text="View" />
+                    <Button x:Name="MoonButton" Style="{StaticResource Small}" Click="Moon_Click" ToolTip="The moon's age in days; click for the next phase" />
+                    <CheckBox x:Name="StackBox" IsChecked="True" Content="Live Stack running (made-up stacks: hover a frame, click it)" Foreground="{DynamicResource PrimaryBrush}" Margin="0,2,0,2"
+                              Checked="Past_Changed" Unchecked="Past_Changed" />
+                    <CheckBox x:Name="PastBox" Content="Show as a past night (no 'now', gaps to dawn)" Foreground="{DynamicResource PrimaryBrush}" Margin="0,2,0,4"
+                              Checked="Past_Changed" Unchecked="Past_Changed" />
+                    <UniformGrid Columns="2">
+                        <Button Style="{StaticResource Small}" Content="Open recorded night…" Click="Open_Click"
+                                ToolTip="A night the plugin recorded in NINA (%LOCALAPPDATA%\NINA\TargetStatus\Sessions)" />
+                        <Button Style="{StaticResource Small}" Content="Save as JSON…" Click="SaveJson_Click"
+                                ToolTip="The record as it stands now, in the plugin's file format" />
+                    </UniformGrid>
+                    <Button Style="{StaticResource Small}" Content="Session Timeline settings… (show/hide, strips, humidity sources)" Click="Settings_Click"
+                            ToolTip="The plugin's real settings tab (Plugins → Target Status → Session Timeline), over simulated power box and weather readings" />
+                    <Button Style="{StaticResource Small}" Content="Save picture (PNG)…" Click="SavePng_Click" />
+                    <TextBlock x:Name="FileText" TextWrapping="Wrap" FontSize="11" Opacity="0.75" />
+                </StackPanel>
+            </ScrollViewer>
+        </HeaderedContentControl>
+    </Grid>
+</Window>

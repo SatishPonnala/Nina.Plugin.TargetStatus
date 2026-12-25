@@ -584,19 +584,25 @@ namespace Nina.Plugin.TargetStatus.Tests {
 
         /// <summary>NINA finds the plugin page by "&lt;plugin name&gt;_Options".</summary>
         [Fact]
-        public void OptionsPage_IsTheNightPlan() {
+        public void OptionsPage_IsTheNightPlan_AndTheSessionTimelinesSettings() {
             Exception failure = null;
-            object page = null;
+            System.Collections.Generic.List<(string Header, object Content)> tabs = null;
+            object settingsPage = null;
             var thread = new Thread(() => {
                 try {
-                    page = ((DataTemplate)new TargetStatusTemplate()["Target Status_Options"]).LoadContent();
+                    var dictionary = new TargetStatusTemplate();
+                    var page = Assert.IsType<System.Windows.Controls.TabControl>(((DataTemplate)dictionary["Target Status_Options"]).LoadContent());
+                    tabs = page.Items.Cast<System.Windows.Controls.TabItem>().Select(t => (t.Header as string, t.Content)).ToList();
+                    settingsPage = ((DataTemplate)dictionary["TargetStatus_ConditionsOptions"]).LoadContent();
                 } catch (Exception ex) { failure = ex; }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             thread.Join();
             Assert.Null(failure);
-            Assert.IsType<NightPlanView>(page);
+            Assert.Equal(new[] { "Night Plan", "Session Timeline" }, tabs.Select(t => t.Header));
+            Assert.IsType<NightPlanView>(tabs[0].Content);
+            Assert.NotNull(settingsPage);
         }
     }
 }

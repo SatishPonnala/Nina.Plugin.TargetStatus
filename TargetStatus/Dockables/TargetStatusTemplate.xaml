@@ -42,9 +42,209 @@
         </StackPanel>
     </DataTemplate>
 
-    <!-- Plugins → Target Status options page: the Night Plan. NINA finds it by key: "<plugin name>_Options"; DataContext is the plugin. -->
+    <!-- Options page, Session Timeline tab: a section per part of the chart (the timeline, the HFR strip, the humidity strip). -->
+    <DataTemplate x:Key="TargetStatus_ConditionsOptions" DataType="{x:Type local:ConditionsOptionsVM}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="12,10" MaxWidth="760" HorizontalAlignment="Left">
+                <StackPanel.Resources>
+                    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+                    <Style x:Key="Heading" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="FontSize" Value="14" />
+                        <Setter Property="Margin" Value="0,14,0,4" />
+                    </Style>
+                    <Style x:Key="SubHeading" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="FontSize" Value="12" />
+                        <Setter Property="Margin" Value="0,12,0,2" />
+                    </Style>
+                    <Style x:Key="Section" TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+                        <Setter Property="BorderThickness" Value="1" />
+                        <Setter Property="CornerRadius" Value="4" />
+                        <Setter Property="Padding" Value="12,0,12,10" />
+                        <Setter Property="Margin" Value="0,10,0,0" />
+                    </Style>
+                    <Style x:Key="Option" TargetType="CheckBox">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                        <Setter Property="Margin" Value="0,3" />
+                    </Style>
+                    <Style x:Key="Note" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                        <Setter Property="Opacity" Value="0.7" />
+                        <Setter Property="FontSize" Value="11" />
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Margin" Value="0,2,0,4" />
+                    </Style>
+                    <Style x:Key="Label" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Margin" Value="0,4,12,4" />
+                    </Style>
+                    <Style x:Key="OptionButton" TargetType="Button">
+                        <Setter Property="Height" Value="26" />
+                        <Setter Property="Margin" Value="6,0,0,0" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource SecondaryBackgroundBrush}">
+                                        <TextBlock Text="{TemplateBinding Content}" Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </StackPanel.Resources>
+
+                <TextBlock Style="{StaticResource Note}" FontSize="12" Opacity="0.85"
+                           Text="What the Session Timeline panel (Imaging tab) shows, a section per part of its chart. The buttons on the panel (Plan, HFR, RH, moon) change the same settings. Saved per NINA profile." />
+
+                <!-- Timeline chart -->
+                <Border Style="{StaticResource Section}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Heading}" Text="Timeline chart" />
+                        <CheckBox Style="{StaticResource Option}" Content="Show Target Scheduler's plan (Plan)" IsChecked="{Binding Settings.ShowPlan}" />
+                        <TextBlock Style="{StaticResource Note}" Text="What TS still plans after now, as faint bars, and a thin line under each lane for what it had planned for the time already past." />
+                        <CheckBox Style="{StaticResource Option}" Content="Show the moon's altitude behind the bars (moon button)" IsChecked="{Binding Settings.ShowMoon}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- HFR strip -->
+                <Border Style="{StaticResource Section}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Heading}" Text="HFR strip" />
+                        <CheckBox Style="{StaticResource Option}" Content="Show each frame's HFR under the lanes (HFR)" IsChecked="{Binding Settings.ShowHfr}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Height" />
+                            <TextBox Grid.Column="1" Margin="0,3" Text="{Binding Settings.HfrStripPixels, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" Margin="8,4,0,4" Text="pixels (30 – 400); or drag its splitter on the chart" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Humidity strip -->
+                <Border Style="{StaticResource Section}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Heading}" Text="Humidity strip" />
+                        <CheckBox Style="{StaticResource Option}" Content="Show the night's relative humidity at the bottom (RH)" IsChecked="{Binding Settings.ShowHumidity}" />
+                        <TextBlock Style="{StaticResource Note}" Text="One line per source; hover it for the temperature, dew point and whatever else the device reports. Readings are taken and saved with each night even while the strip is hidden." />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Height" />
+                            <TextBox Grid.Column="1" Margin="0,3" Text="{Binding Settings.HumidityStripPixels, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" Margin="8,4,0,4" Text="pixels (30 – 400); or drag its splitter on the chart" />
+                            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Read every" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Margin="0,3" Text="{Binding Settings.PollSeconds, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Label}" Margin="8,4,0,4" Text="seconds (10 – 900)" />
+                        </Grid>
+
+                        <!-- Weather -->
+                        <TextBlock Style="{StaticResource SubHeading}" Text="Weather device" />
+                        <CheckBox Style="{StaticResource Option}" Content="Read NINA's Weather device (Equipment → Weather)" IsChecked="{Binding Settings.UseWeather}" />
+                        <TextBlock Style="{StaticResource Note}"
+                                   Text="Whatever is connected as NINA's Weather device, for example a Pegasus power box's ObservingConditions driver. The chart draws its humidity; the tooltip shows the temperature, dew point and anything else the device reports (cloud cover, sky quality, wind, rain, pressure)." />
+
+                        <!-- Power box -->
+                        <TextBlock Style="{StaticResource SubHeading}" Text="Power box, read separately (optional)" />
+                        <TextBlock Style="{StaticResource Note}" Text="Only if the power box isn't NINA's Weather device. Drawn as a dashed line. If its driver is the Weather device after all, it is read once, there." />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Also read it" />
+                            <ComboBox Grid.Column="1" Grid.ColumnSpan="2" Margin="0,3" MinWidth="320" ItemsSource="{Binding PowerBoxChoices}"
+                                      DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding PowerBox}" />
+                            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="ASCOM driver" Visibility="{Binding UsesDriver, Converter={StaticResource BoolToVis}}" />
+                            <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,3" MinWidth="320" ItemsSource="{Binding Drivers}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      SelectedValue="{Binding Driver}" Visibility="{Binding UsesDriver, Converter={StaticResource BoolToVis}}" />
+                            <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Visibility="{Binding UsesDriver, Converter={StaticResource BoolToVis}}">
+                                <Button Style="{StaticResource OptionButton}" Content="Setup…" Command="{Binding SetupDriverCommand}" ToolTip="The driver's own settings dialog" />
+                                <Button Style="{StaticResource OptionButton}" Content="⟳" Command="{Binding RefreshDriversCommand}" ToolTip="List the installed drivers again" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Note}" Text="{Binding DriverMessage}" Foreground="{DynamicResource NotificationWarningBrush}" Opacity="1"
+                                   Visibility="{Binding UsesDriver, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Style="{StaticResource Note}" Visibility="{Binding UsesDriver, Converter={StaticResource BoolToVis}}"
+                                   Text="Pegasus Unity installs an ASCOM ObservingConditions driver for the power box's temperature and humidity sensor; the plugin reads it directly, in parallel with NINA's own connections (Unity serves several programs at once). If the device was already connected, the plugin leaves it connected. Needs Pegasus Unity (or Pegasus's ASCOM driver) installed and the sensor plugged in." />
+                        <TextBlock Style="{StaticResource Note}" Visibility="{Binding UsesSwitch, Converter={StaticResource BoolToVis}}"
+                                   Text="Reads the gauges named Humidity, Temperature and Dew point of the Switch device connected in NINA (Equipment → Switch). Nothing to set up, but Pegasus's Switch driver reports whole numbers only." />
+
+                        <!-- Live state -->
+                        <DockPanel Margin="0,12,0,4">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource OptionButton}" Content="Read now" Command="{Binding ReadNowCommand}" />
+                            <TextBlock Style="{StaticResource SubHeading}" Margin="0" VerticalAlignment="Center" Text="Last readings" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Note}" Text="Nothing read yet." Visibility="{Binding HasNoStatus, Converter={StaticResource BoolToVis}}" />
+                        <ItemsControl ItemsSource="{Binding Statuses}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="18" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="Mark" Text="✓" Foreground="{DynamicResource PrimaryBrush}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Source}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryBrush}" />
+                                        <TextBlock Grid.Column="3" Text="{Binding At}" Opacity="0.6" Margin="12,0,0,0" Foreground="{DynamicResource PrimaryBrush}" />
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Ok}" Value="False">
+                                            <Setter TargetName="Mark" Property="Text" Value="!" />
+                                            <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource NotificationWarningBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DataTemplate>
+
+    <!--
+        Plugins → Target Status options page. NINA finds it by key: "<plugin name>_Options"; DataContext is the plugin.
+        Night Plan tab, and the Session Timeline's settings.
+    -->
     <DataTemplate x:Key="Target Status_Options">
-        <night:NightPlanView DataContext="{Binding NightPlan}" />
+        <TabControl>
+            <TabItem Header="Night Plan">
+                <night:NightPlanView DataContext="{Binding NightPlan}" />
+            </TabItem>
+            <TabItem Header="Session Timeline">
+                <ContentControl Content="{Binding Conditions}" ContentTemplate="{StaticResource TargetStatus_ConditionsOptions}" />
+            </TabItem>
+        </TabControl>
     </DataTemplate>
 
     <!--

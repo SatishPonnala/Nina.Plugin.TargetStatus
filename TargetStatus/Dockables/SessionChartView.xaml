@@ -1,0 +1,233 @@
+<UserControl
+    x:Class="Nina.Plugin.TargetStatus.Dockables.SessionChartView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:oxy="http://oxyplot.org/wpf"
+    xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables"
+    xmlns:plan="clr-namespace:Nina.Plugin.TargetStatus.NightPlanning"
+    Foreground="{DynamicResource PrimaryBrush}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <!-- The details in a popup beside the pointer (it can extend past the panel); OxyPlot only draws the time line. -->
+        <ControlTemplate x:Key="Tracker">
+            <Grid>
+                <oxy:TrackerControl Position="{Binding Position}" LineExtents="{Binding PlotModel.PlotArea}" HorizontalLineVisibility="Collapsed"
+                                    BorderThickness="0" Background="Transparent" LineStroke="{DynamicResource PrimaryBrush}" ShowPointer="False" />
+                <Popup IsOpen="True" Placement="Relative" AllowsTransparency="True" IsHitTestVisible="False" Focusable="False" Unloaded="TrackerPopup_Unloaded"
+                       HorizontalOffset="{Binding Position.X, Converter={x:Static local:AltitudeChartView.Beside}}"
+                       VerticalOffset="{Binding Position.Y, Converter={x:Static local:AltitudeChartView.Beside}}">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource SecondaryBackgroundBrush}" IsHitTestVisible="False">
+                        <StackPanel Margin="8,6">
+                            <TextBlock Text="{Binding Text}" Foreground="{DynamicResource PrimaryBrush}" />
+                            <!-- The frame's live stack, when the Live Stack plugin made one for its target and filter. -->
+                            <Image Source="{Binding Converter={x:Static local:SessionChartView.StackPicture}}" MaxWidth="280" MaxHeight="220" Margin="0,6,0,0"
+                                   HorizontalAlignment="Left" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+        </ControlTemplate>
+        <!-- Small buttons readable in every NINA theme. -->
+        <Style x:Key="NavButton" TargetType="Button">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="26" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource SecondaryBackgroundBrush}">
+                            <TextBlock Text="{TemplateBinding Content}" Margin="7,0" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Filled when on, dimmed outline when off. -->
+        <Style x:Key="NavToggle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="Transparent">
+                            <TextBlock x:Name="Label" Text="{TemplateBinding Content}" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" Opacity="0.55" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Edge" Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" />
+                                <Setter TargetName="Label" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- The moon toggle: tonight's phase as its icon, dim while off (as in the Target Altitude panel). -->
+        <Style x:Key="MoonToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="Transparent">
+                            <ContentPresenter x:Name="Label" Margin="3" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.55" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Edge" Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" />
+                                <Setter TargetName="Label" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="LegendStyle" TargetType="ItemsControl">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="ItemsPanel">
+                <Setter.Value>
+                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                            <Border Width="12" Height="12" CornerRadius="2" Margin="0,0,5,0" Background="{Binding Brush}"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" />
+                            <TextBlock Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource PrimaryBrush}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Night, paging through saved nights, and what to draw. -->
+        <DockPanel Margin="2,0,2,4" LastChildFill="True">
+            <Button DockPanel.Dock="Left" Style="{StaticResource NavButton}" Content="◀" Command="{Binding PreviousCommand}" IsEnabled="{Binding CanGoBack}" ToolTip="Previous night with a record" />
+            <Button DockPanel.Dock="Left" Style="{StaticResource NavButton}" Content="▶" Command="{Binding NextCommand}" IsEnabled="{Binding CanGoForward}" ToolTip="Next night" />
+            <Button DockPanel.Dock="Left" Style="{StaticResource NavButton}" Content="Tonight" Command="{Binding TonightCommand}" Visibility="{Binding IsPast, Converter={StaticResource BoolToVis}}" />
+            <!-- Every recorded night, with what was done on it: pick one to look at it again. -->
+            <Grid DockPanel.Dock="Left" Visibility="{Binding HasNightList, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                <ToggleButton x:Name="NightsToggle" Style="{StaticResource NavToggle}" Margin="0,0,4,0" Content="Nights ▾" IsChecked="{Binding NightListOpen}"
+                              ToolTip="Recorded nights: look at an earlier one again" />
+                <Popup IsOpen="{Binding NightListOpen}" PlacementTarget="{Binding ElementName=NightsToggle}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource SecondaryBackgroundBrush}" Padding="4" MinWidth="320">
+                        <StackPanel>
+                            <TextBlock Text="{Binding NightListStatus}" Margin="6,4" Opacity="0.75" Foreground="{DynamicResource PrimaryBrush}"
+                                       Visibility="{Binding NightListStatus, Converter={x:Static local:SessionChartView.NotEmpty}}" />
+                            <ListBox ItemsSource="{Binding RecordedNights}" SelectedItem="{Binding PickedNight}" MaxHeight="360" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Cursor" Value="Hand" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Grid Background="Transparent">
+                                                        <Border x:Name="Tint" Background="{DynamicResource ButtonBackgroundSelectedBrush}" Opacity="0" />
+                                                        <ContentPresenter Margin="6,3" />
+                                                    </Grid>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Tint" Property="Opacity" Value="0.2" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                                            <TextBlock Text="{Binding Details}" FontSize="11" Opacity="0.75" Foreground="{DynamicResource PrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <DockPanel Margin="6,6,6,2">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource NavButton}" Margin="8,0,0,0" Content="Open folder" Command="{Binding OpenFolderCommand}" />
+                                <TextBlock Text="{Binding FolderText}" FontSize="10" Opacity="0.6" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MoonToggle}" IsChecked="{Binding ShowMoon}" ToolTip="Show or hide the moon's altitude behind the bars">
+                <plan:MoonIcon Width="16" Height="16" Moon="{Binding Night.Moon}" />
+            </ToggleButton>
+            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource NavToggle}" Content="RH" IsChecked="{Binding ShowHumidity}"
+                          ToolTip="Show or hide the humidity strip at the bottom: the power box and NINA's Weather device (Plugins → Target Status → Session Timeline)" />
+            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource NavToggle}" Content="HFR" IsChecked="{Binding ShowHfr}" ToolTip="Show or hide each frame's HFR under the lanes" />
+            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource NavToggle}" Content="Plan" IsChecked="{Binding ShowPlan}"
+                          ToolTip="Show or hide Target Scheduler's plan: faint bars for what is still to come, a thin line under each lane for what was planned" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource NavButton}" Content="⟳" Margin="4,0,0,0" Command="{Binding RefreshPlanCommand}"
+                    Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}" ToolTip="Ask Target Scheduler for a fresh plan of the rest of the night" />
+            <!-- "Waxing crescent 16% · sets 21:06" beside the night's name. -->
+            <TextBlock DockPanel.Dock="Right" Text="{Binding Night.Moon.Text}" Margin="12,0,4,0" Opacity="0.75" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Night.Title}" Margin="6,0,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <!-- The night in figures. -->
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding Night.Summary}" Margin="2,0,2,4" Focusable="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <!-- A small card per figure, hover for details. -->
+                    <Border Margin="0,0,6,6" Padding="10,4,12,5" CornerRadius="4" ToolTip="{Binding Tip}"
+                            Background="{DynamicResource SecondaryBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Caption}" FontSize="10" Opacity="0.7" />
+                            <TextBlock Text="{Binding Value}" FontSize="15" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Fills the panel; scrolls instead of squeezing many lanes. -->
+        <!-- Chart and legend together: a few lanes leave the room below the legend, not between the bars. -->
+        <ScrollViewer x:Name="Scroller" Grid.Row="2" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel>
+                <Grid>
+                    <oxy:PlotView x:Name="Chart" Background="Transparent" Height="200" DefaultTrackerTemplate="{StaticResource Tracker}" />
+                    <!-- Splitter grips between the lanes and the strips, and between the HFR and humidity strips: drag to resize. No background: only the grips catch the mouse. -->
+                    <Canvas x:Name="Grips" />
+                </Grid>
+                <ItemsControl x:Name="Legend" Margin="2,6,2,0" Style="{StaticResource LegendStyle}" />
+            </StackPanel>
+        </ScrollViewer>
+        <TextBlock Grid.Row="2" Text="{Binding Message}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Opacity="0.75" />
+    </Grid>
+</UserControl>

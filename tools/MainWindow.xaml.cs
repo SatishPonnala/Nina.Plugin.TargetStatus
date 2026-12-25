@@ -31,7 +31,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
             ImageToolsRight.ItemsSource = new[] { "", "", "", "", "", "", "", "" };
 
             ThemeBox.ItemsSource = Theme.All;
-            // Optional: --theme <index> (0 Red, 1 Night, 2 Dark, 3 Light), handy for screenshots.
+            // Optional: --theme <index> (0 High Contrast, 1 Dark red, 2 Night, 3 Dark, 4 Light), handy for screenshots.
             var args = Environment.GetCommandLineArgs();
             int themeIndex = Array.IndexOf(args, "--theme") is int i && i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out int n)
                 ? Math.Clamp(n, 0, Theme.All.Count - 1) : 0;
@@ -112,6 +112,9 @@ namespace Nina.Plugin.TargetStatus.Preview {
         private void SampleBox_SelectionChanged(object sender, SelectionChangedEventArgs e) {
             if (SampleBox.SelectedItem is PreviewVM.Sample s) { vm.LoadSample(s); vm.SetImaging(); }
         }
+
+        private void SessionSimulator_Click(object sender, RoutedEventArgs e) =>
+            new SessionSimulatorWindow(Math.Max(0, ThemeBox.SelectedIndex)) { Owner = this }.Show();
 
         private void Imaging_Click(object sender, RoutedEventArgs e) => vm.SetImaging();
         private void Waiting_Click(object sender, RoutedEventArgs e) => vm.SetWaiting();

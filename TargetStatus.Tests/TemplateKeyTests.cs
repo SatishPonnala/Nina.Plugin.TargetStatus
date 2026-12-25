@@ -14,6 +14,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
 
         [Theory]
         [InlineData(typeof(TargetStatusVM))]
+        [InlineData(typeof(SessionChartVM))]
         public void PanelTemplate_IsKeyedTheWayNinaLooksItUp(Type viewModel) {
             Exception failure = null;
             bool found = false;
@@ -22,6 +23,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
                     var all = new ResourceDictionary();
                     all.MergedDictionaries.Add(new TargetStatusTemplate());
                     all.MergedDictionaries.Add(new SequenceStatusTemplate());
+                    all.MergedDictionaries.Add(new SessionChartTemplate());
                     found = all.Contains(viewModel.FullName + "_Dockable") && all[viewModel.FullName + "_Dockable"] is DataTemplate;
                 } catch (Exception ex) {
                     failure = ex;

@@ -18,13 +18,20 @@ namespace Nina.Plugin.TargetStatus.Preview {
         };
 
         public static readonly IReadOnlyList<Theme> All = new[] {
-            // Sampled from the user's NINA screenshot (red/black observatory theme).
-            new Theme("Red (your NINA)", new Dictionary<string, string> {
-                ["Primary"] = "#FFFFFF", ["Secondary"] = "#BABABA", ["Border"] = "#7C6136",
-                ["Background"] = "#000000", ["SecondaryBackground"] = "#2E0A0D", ["TertiaryBackground"] = "#1D1D1D",
-                ["ButtonBackground"] = "#FF0000", ["ButtonBackgroundSelected"] = "#00B8B0",
-                ["ButtonForeground"] = "#FFFFFF", ["ButtonForegroundDisabled"] = "#7A7A7A",
-                ["NotificationWarning"] = "#FFA500", ["NotificationError"] = "#FF4040",
+            // Your NINA profile's two colour schemas, exactly as it stores them.
+            new Theme("High Contrast (your NINA)", new Dictionary<string, string> {
+                ["Primary"] = "#FFFFFF", ["Secondary"] = "#00B7B1", ["Border"] = "#FF9900",
+                ["Background"] = "#000000", ["SecondaryBackground"] = "#2F090D", ["TertiaryBackground"] = "#191919",
+                ["ButtonBackground"] = "#FF0000", ["ButtonBackgroundSelected"] = "#00B7B1",
+                ["ButtonForeground"] = "#FFFFFF", ["ButtonForegroundDisabled"] = "#7F7F7F",
+                ["NotificationWarning"] = "#5E330B", ["NotificationError"] = "#700000",
+            }),
+            new Theme("Dark red (your NINA, alternative)", new Dictionary<string, string> {
+                ["Primary"] = "#550C18", ["Secondary"] = "#1B2A41", ["Border"] = "#550C18",
+                ["Background"] = "#02010A", ["SecondaryBackground"] = "#230409", ["TertiaryBackground"] = "#2D060D",
+                ["ButtonBackground"] = "#550C18", ["ButtonBackgroundSelected"] = "#96031A",
+                ["ButtonForeground"] = "#02010A", ["ButtonForegroundDisabled"] = "#443730",
+                ["NotificationWarning"] = "#5E330B", ["NotificationError"] = "#700000",
             }),
             // All-red night-vision style: checks the panel still reads when every brush is a shade of red.
             new Theme("Night (all red)", new Dictionary<string, string> {

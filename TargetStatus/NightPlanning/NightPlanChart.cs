@@ -10,7 +10,60 @@ using System.Linq;
 namespace Nina.Plugin.TargetStatus.NightPlanning {
 
     /// <summary>The theme colours the chart uses.</summary>
-    public sealed record ChartColors(OxyColor Text, OxyColor Background, OxyColor Border, OxyColor Warning);
+    public sealed record ChartColors(OxyColor Text, OxyColor Background, OxyColor Border, OxyColor Warning) {
+        /// <summary>
+        /// The theme's warning colour, lightened (or darkened on a light background) in its own hue until it stands out from
+        /// the background: some NINA themes have a dark brown warning colour meant for a light text on top, which drawn as
+        /// a line on black is invisible. Used for "now", unsafe time and other alerts on the charts.
+        /// </summary>
+        public OxyColor Warning { get; init; } = Legible(Warning, Background);
+
+        /// <summary>WCAG contrast this colour needs against the background: well above the 3 a graphic needs, as a thin line must read at night.</summary>
+        private const double MinContrast = 7;
+
+        internal static OxyColor Legible(OxyColor color, OxyColor background) {
+            if (color.IsUndefined() || color.A < 128) { color = OxyColor.Parse("#FF9900"); }
+            if (Contrast(color, background) >= MinContrast) { return color; }
+            var (h, sat, l) = ToHsl(color);
+            sat = Math.Max(sat, 0.85);
+            bool dark = Luminance(background) < 0.4;
+            for (int i = 0; i < 40; i++) {
+                l = Math.Clamp(l + (dark ? 0.02 : -0.02), 0, 1);
+                var c = FromHsl(h, sat, l);
+                if (Contrast(c, background) >= MinContrast || l is <= 0 or >= 1) { return c; }
+            }
+            return color;
+        }
+
+        private static double Luminance(OxyColor c) {
+            static double Channel(byte v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        }
+
+        internal static double Contrast(OxyColor a, OxyColor b) {
+            double la = Luminance(a), lb = Luminance(b);
+            return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        }
+
+        private static (double H, double S, double L) ToHsl(OxyColor c) {
+            double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), l = (max + min) / 2, d = max - min;
+            if (d < 1e-9) { return (0, 0, l); }
+            double s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+            double h = max == r ? (g - b) / d + (g < b ? 6 : 0) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
+            return (h / 6, s, l);
+        }
+
+        private static OxyColor FromHsl(double h, double s, double l) {
+            double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+            static double Hue(double p, double q, double t) {
+                if (t < 0) { t += 1; }
+                if (t > 1) { t -= 1; }
+                return t < 1 / 6.0 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3.0 ? p + (q - p) * (2 / 3.0 - t) * 6 : p;
+            }
+            return OxyColor.FromRgb((byte)Math.Round(Hue(p, q, h + 1 / 3.0) * 255), (byte)Math.Round(Hue(p, q, h) * 255), (byte)Math.Round(Hue(p, q, h - 1 / 3.0) * 255));
+        }
+    }
 
     /// <summary>
     /// Filter → colour, the same on every night. The hues follow imaging convention, so red/green can't be told apart by
@@ -240,10 +293,12 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
         }
 
         /// <summary>The moon's path across the night, behind the bars: altitude against the right-hand axis.</summary>
-        private static void AddMoon(PlotModel model, MoonNight moon, ChartColors colors, DateTime start, DateTime end, double strip) {
+        /// <param name="strip">Room below the horizon for the moonrise and moonset labels, as a share of the axis.</param>
+        /// <param name="startPosition">Where the moon's axis starts, as a share of the plot's height (the session chart keeps it above its HFR strip).</param>
+        internal static void AddMoon(PlotModel model, MoonNight moon, ChartColors colors, DateTime start, DateTime end, double strip, double startPosition = 0) {
             if (moon == null) { return; }
             model.Axes.Add(new LinearAxis {
-                Key = "moon", Position = AxisPosition.Right, Minimum = -90 * strip, Maximum = 90, MajorStep = 30, MinorTickSize = 0, MajorTickSize = 0,
+                Key = "moon", Position = AxisPosition.Right, StartPosition = startPosition, EndPosition = 1, Minimum = -90 * strip, Maximum = 90, MajorStep = 30, MinorTickSize = 0, MajorTickSize = 0,
                 IsZoomEnabled = false, IsPanEnabled = false, TextColor = OxyColor.FromAColor(140, colors.Text), FontSize = 10,
                 LabelFormatter = v => v < -1 ? "" : $"{v:0}°",
             });
@@ -285,30 +340,30 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
 
         internal static OxyColor AllowedColor(ChartColors colors) => IsLight(colors) ? OxyColor.Parse("#1E8A3C") : OxyColor.Parse("#3DBE5E");
 
-        private static bool IsLight(ChartColors c) => 0.299 * c.Background.R + 0.587 * c.Background.G + 0.114 * c.Background.B > 128;
+        internal static bool IsLight(ChartColors c) => 0.299 * c.Background.R + 0.587 * c.Background.G + 0.114 * c.Background.B > 128;
 
         /// <summary>One tint per twilight step, so daylight is lightest and astronomical night darkest on every theme.</summary>
-        private static void AddTwilight(PlotModel model, NightTwilight t, ChartColors colors, DateTime start, DateTime end) {
+        internal static void AddTwilight(PlotModel model, NightTwilight t, ChartColors colors, DateTime start, DateTime end, string yKey = "lane") {
             bool lightTheme = IsLight(colors);
             var tint = OxyColor.FromAColor((byte)(lightTheme ? 18 : 28), colors.Text);
             foreach (var p in new[] { t.Civil, t.Nautical, t.Astronomical }.Where(p => p != null)) {
                 if (lightTheme) {
-                    model.Annotations.Add(Band(p.Dusk, p.Dawn, tint)); // darken the night
+                    model.Annotations.Add(Band(p.Dusk, p.Dawn, tint, yKey)); // darken the night
                 } else {
-                    if (p.Dusk > start) { model.Annotations.Add(Band(start, p.Dusk, tint)); } // lighten the twilight
-                    if (p.Dawn < end) { model.Annotations.Add(Band(p.Dawn, end, tint)); }
+                    if (p.Dusk > start) { model.Annotations.Add(Band(start, p.Dusk, tint, yKey)); } // lighten the twilight
+                    if (p.Dawn < end) { model.Annotations.Add(Band(p.Dawn, end, tint, yKey)); }
                 }
             }
         }
 
-        private static RectangleAnnotation Band(DateTime from, DateTime to, OxyColor fill) => new() {
-            XAxisKey = "time", YAxisKey = "lane", MinimumX = X(from), MaximumX = X(to), Fill = fill, StrokeThickness = 0, Layer = AnnotationLayer.BelowSeries,
+        private static RectangleAnnotation Band(DateTime from, DateTime to, OxyColor fill, string yKey = "lane") => new() {
+            XAxisKey = "time", YAxisKey = yKey, MinimumX = X(from), MaximumX = X(to), Fill = fill, StrokeThickness = 0, Layer = AnnotationLayer.BelowSeries,
         };
 
-        private static void AddLine(PlotModel model, DateTime at, string text, OxyColor color, LineStyle style, DateTime start, DateTime end) {
+        internal static void AddLine(PlotModel model, DateTime at, string text, OxyColor color, LineStyle style, DateTime start, DateTime end, double thickness = 1.5) {
             if (at < start || at > end) { return; }
             model.Annotations.Add(new LineAnnotation {
-                XAxisKey = "time", YAxisKey = "lane", Type = LineAnnotationType.Vertical, X = X(at), Color = color, LineStyle = style, StrokeThickness = 1.5,
+                XAxisKey = "time", YAxisKey = "lane", Type = LineAnnotationType.Vertical, X = X(at), Color = color, LineStyle = style, StrokeThickness = thickness,
                 Text = $"\u00A0{text}\u00A0", TextColor = color, TextOrientation = AnnotationTextOrientation.Horizontal, TextLinePosition = 0,
                 TextHorizontalAlignment = at > start + (end - start) / 2 ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 TextVerticalAlignment = VerticalAlignment.Bottom, Layer = AnnotationLayer.AboveSeries,
@@ -335,7 +390,7 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
 
         internal static double X(DateTime t) => DateTimeAxis.ToDouble(t);
 
-        private static string Trim(string s) => s.Length <= 38 ? s : s[..37] + "…";
+        internal static string Trim(string s) => s.Length <= 38 ? s : s[..37] + "…";
 
         /// <summary>Rising diagonals inside a rectangle, as pairs of end points. On one grid for all rectangles.</summary>
         internal static List<ScreenPoint> Hatch(double left, double top, double right, double bottom, double step = 8) {
@@ -352,10 +407,14 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
         }
 
         /// <summary>Rectangles that each carry their own tooltip.</summary>
-        private sealed class BlockSeries : RectangleBarSeries {
+        internal sealed class BlockSeries : RectangleBarSeries {
             private const double TypicalPlotWidth = 850, CharWidth = 7;
             private readonly Dictionary<RectangleBarItem, string> tips = new();
             private readonly List<RectangleBarItem> gaps = new();
+            private readonly Dictionary<RectangleBarItem, object> payloads = new();
+            private readonly List<RectangleBarItem> strips = new();
+            /// <summary>A thin strip is hovered from this many pixels above or below it, so a line a few pixels high can be pointed at.</summary>
+            private const double StripReach = 5;
             public TimeSpan NightLength { get; init; }
             public OxyColor HatchColor { get; init; }
             /// <summary>Half a bar's thickness, in lanes.</summary>
@@ -364,9 +423,19 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             /// <summary>Whether the name fits inside its bar; otherwise the tooltip and legend name it.</summary>
             private bool Fits(string label, TimeSpan length) => label != null && length / NightLength * TypicalPlotWidth >= label.Length * CharWidth + 6;
 
-            public void Add(int lane, DateTime from, DateTime to, OxyColor color, string label, string tip) {
+            /// <param name="payload">What the bar stands for, handed out as the hit's Item (hover and click); null: the bar itself.</param>
+            public void Add(int lane, DateTime from, DateTime to, OxyColor color, string label, string tip, object payload = null) {
                 var item = new RectangleBarItem(X(from), lane - HalfBar, X(to), lane + HalfBar) { Color = color, Title = Fits(label, to - from) ? label : null };
                 tips[item] = tip;
+                if (payload != null) { payloads[item] = payload; }
+                Items.Add(item);
+            }
+
+            /// <summary>A thin strip between two lane positions (not a lane's bar), with its tooltip.</summary>
+            public void AddStrip(double y0, double y1, DateTime from, DateTime to, OxyColor color, string tip) {
+                var item = new RectangleBarItem(X(from), y0, X(to), y1) { Color = color };
+                tips[item] = tip;
+                strips.Add(item);
                 Items.Add(item);
             }
 
@@ -390,9 +459,24 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             }
 
             public override TrackerHitResult GetNearestPoint(ScreenPoint point, bool interpolate) {
-                var hit = base.GetNearestPoint(point, interpolate);
-                if (hit?.Item is RectangleBarItem item && tips.TryGetValue(item, out var tip)) { hit.Text = tip; }
+                var hit = base.GetNearestPoint(point, interpolate) ?? StripNear(point);
+                if (hit?.Item is RectangleBarItem item) {
+                    if (tips.TryGetValue(item, out var tip)) { hit.Text = tip; }
+                    if (payloads.TryGetValue(item, out var payload)) { hit.Item = payload; }
+                }
                 return hit;
+            }
+
+            /// <summary>A strip within reach of the pointer, though not under it.</summary>
+            private TrackerHitResult StripNear(ScreenPoint point) {
+                foreach (var s in strips) {
+                    double left = XAxis.Transform(s.X0), right = XAxis.Transform(s.X1);
+                    double y0 = YAxis.Transform(s.Y0), y1 = YAxis.Transform(s.Y1);
+                    if (point.X < Math.Min(left, right) || point.X > Math.Max(left, right)) { continue; }
+                    if (point.Y < Math.Min(y0, y1) - StripReach || point.Y > Math.Max(y0, y1) + StripReach) { continue; }
+                    return new TrackerHitResult { Series = this, Item = s, Index = Items.IndexOf(s), Position = point, DataPoint = InverseTransform(point) };
+                }
+                return null;
             }
         }
     }
