@@ -34,6 +34,12 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
         /// <summary>Gap share of <see cref="DarkTime"/>, 0 to 100.</summary>
         public double GapPercent => DarkTime > TimeSpan.Zero ? 100 * GapTime.TotalSeconds / DarkTime.TotalSeconds : 0;
 
+        public bool HasGaps => Gaps.Count > 0;
+        /// <summary>Shown in place of the gap table when it would be empty; null when there are gaps.</summary>
+        public string NoGapsText => HasGaps ? null
+            : DarkTime > TimeSpan.Zero ? "No gaps: imaging is planned for all of the dark time."
+            : "No dark time at this twilight setting, so there are no gaps to list.";
+
         // The night's row in the overview.
         public string NightLabel => $"{Night:ddd d MMM}";
         public string GapLabel => DarkTime > TimeSpan.Zero ? $"{TimeText.Duration(GapTime)} ({GapPercent:0}%)" : "–";

@@ -62,6 +62,23 @@ namespace Nina.Plugin.TargetStatus.Tests {
         }
 
         [Fact]
+        public void NightWithoutGaps_SaysWhyTheTableIsEmpty() {
+            var at = Noon.Date;
+            NightPlanning.NightPlan Plan(double imagedUntil, DarkPeriod dark) => NightPlanBuilder.Build(at.AddHours(18), "Home", new NightPlanSourceResult(new[] {
+                new ForecastEntry("A", false, at.AddHours(18), at.AddHours(imagedUntil), null, "a", "P", Array.Empty<PlannedExposure>()),
+            }, "planner", "5.11.0.0"), new NightTwilight(null, null, dark), TwilightKind.Astronomical);
+            var night = new DarkPeriod(at.AddHours(18), at.AddHours(30));
+
+            var full = Plan(31, night); // past dawn
+            Assert.False(full.HasGaps);
+            Assert.StartsWith("No gaps: imaging is planned", full.NoGapsText);
+            Assert.StartsWith("No dark time", Plan(31, null).NoGapsText);
+            var early = Plan(28, night);
+            Assert.True(early.HasGaps);
+            Assert.Null(early.NoGapsText);
+        }
+
+        [Fact]
         public async Task Run_OtherProfileElsewhere_WarnsAboutTheLocation() {
             var (vm, source) = Create();
             vm.StartTimeText = "17:00";

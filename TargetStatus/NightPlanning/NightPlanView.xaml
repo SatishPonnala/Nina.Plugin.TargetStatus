@@ -335,7 +335,18 @@
                 </StackPanel>
             </WrapPanel>
 
-            <StackPanel HorizontalAlignment="Left" MinWidth="560">
+            <TextBlock Text="{Binding Plan.NoGapsText}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Plan.HasGaps}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <StackPanel HorizontalAlignment="Left" MinWidth="560" Visibility="{Binding Plan.HasGaps, Converter={StaticResource BoolToVis}}">
                 <Grid Margin="6,0,6,3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="64" /><ColumnDefinition Width="64" /><ColumnDefinition Width="80" /><ColumnDefinition Width="*" />
