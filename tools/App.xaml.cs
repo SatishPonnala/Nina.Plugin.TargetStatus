@@ -18,7 +18,11 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 TimeSpan? at = TimeSpan.TryParse(Arg("--at"), System.Globalization.CultureInfo.InvariantCulture, out var a) ? a : null;
                 // --settings: the picture is of the Session Timeline settings tab instead.
                 bool settings = Array.IndexOf(e.Args, "--settings") >= 0;
-                new SessionSimulatorWindow(theme, scenario, at, Arg("--png"), settings ? Arg("--png") : null).Show();
+                // --zoom 22:00-00:30: the chart zoomed to that stretch.
+                var span = Arg("--zoom")?.Split('-');
+                (TimeSpan, TimeSpan)? zoom = span?.Length == 2 && TimeSpan.TryParse(span[0], System.Globalization.CultureInfo.InvariantCulture, out var z0)
+                                             && TimeSpan.TryParse(span[1], System.Globalization.CultureInfo.InvariantCulture, out var z1) ? (z0, z1) : null;
+                new SessionSimulatorWindow(theme, scenario, at, Arg("--png"), settings ? Arg("--png") : null, zoom).Show();
                 base.OnStartup(e);
                 return;
             }

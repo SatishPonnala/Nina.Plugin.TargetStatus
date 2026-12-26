@@ -17,13 +17,15 @@ namespace Nina.Plugin.TargetStatus.Session {
     /// </summary>
     public static class SessionChart {
         /// <summary>Pixels per lane at the smallest, the HFR strip and the space around them.</summary>
-        public const double LanePixels = 34, HfrPixels = 80, HumidityPixels = 70, Chrome = 56;
+        public const double LanePixels = 52, HfrPixels = 80, HumidityPixels = 70, Chrome = 56;
         /// <summary>The strips together take at most this share of the plot, however far their splitters are dragged.</summary>
         public const double MaxStripShare = 0.6;
         /// <summary>Lanes no taller than this, so a few targets don't become slabs; bars at most this thick.</summary>
         private const double MaxLanePixels = 96, MaxBarPixels = 34;
         /// <summary>The thin "planned for the time past" line under a bar: its gap and thickness, in pixels.</summary>
         private const double PastGap = 3, PastPixels = 4;
+        /// <summary>Room above a bar for its lane's name, and below it for the "planned for the time past" line, in pixels.</summary>
+        private const double LabelRoom = 15, MinBarPixels = 12;
         public const string IdleLane = "Not imaging";
 
         /// <summary>The height below which lanes get cramped: the panel scrolls rather than squeeze them.</summary>
@@ -72,33 +74,40 @@ namespace Nina.Plugin.TargetStatus.Session {
         public static OxyColor ActivityColor(ActivityKind kind) => activityColors.TryGetValue(kind, out var c) ? c : activityColors[ActivityKind.Other];
 
         public static PlotModel Build(SessionNight n, ChartColors colors, bool showPlan, bool showHfr, double height, bool showMoon = true, bool showHumidity = true,
-                                      double hfrPixels = HfrPixels, double rhPixels = HumidityPixels) {
+                                      double hfrPixels = HfrPixels, double rhPixels = HumidityPixels, (DateTime From, DateTime To)? view = null) {
             bool hfr = showHfr && n.Hfr.Count > 0;
             bool rh = showHumidity && HasHumidity(n);
             var lanes = new List<string> { IdleLane }.Concat(n.Lanes).ToList();
-            var labels = lanes.Select((l, i) => i == 0 ? IdleLane : $"{NightPlanChart.Trim(l)}\n{n.LaneDetails.GetValueOrDefault(l)}").ToList();
+            // Each lane's name sits inside the chart, just above its first bar, rather than in a column on the left.
+            var labels = lanes.Select((l, i) => i == 0 ? IdleLane
+                : n.LaneDetails.GetValueOrDefault(l) is { Length: > 0 } detail ? $"{Trim(l, 60)}  ·  {detail}" : Trim(l, 60)).ToList();
             // From the bottom: the humidity strip, the HFR strip, then the lanes.
             var (rhShare, hfrShare) = StripShares(height, hfr, rh, hfrPixels, rhPixels);
             double share = rhShare + hfrShare;
             DateTime from = n.From, to = n.To;
+            // The part of the night on show: all of it, or what the wheel, a drag or a box zoomed to. Bar names and the time
+            // steps follow it; the axis can be zoomed and panned within the night, never past it.
+            var (viewFrom, viewTo) = View(from, to, view);
             // Pixels per lane at this height: bars and the plan line keep their size in pixels whatever the panel's height.
             double perLane = Math.Max(1, (height - Chrome) * (1 - share)) / (lanes.Count + 0.4);
-            double half = Math.Min(0.3, MaxBarPixels / 2 / perLane);
+            // Bars leave room above for the lane's name and below for the past plan's line.
+            double half = Math.Min(0.3, Math.Clamp(perLane - 2 * LabelRoom, MinBarPixels, MaxBarPixels) / 2 / perLane);
 
             var model = new PlotModel {
                 PlotAreaBorderColor = colors.Border, PlotAreaBorderThickness = new OxyThickness(1),
                 Background = OxyColors.Transparent, TextColor = colors.Text, Padding = new OxyThickness(0, 4, 8, 0),
             };
             model.Axes.Add(new DateTimeAxis {
-                Key = "time", Position = AxisPosition.Bottom, StringFormat = "HH:mm", Minimum = X(from), Maximum = X(to), IsZoomEnabled = false, IsPanEnabled = false,
-                IntervalType = DateTimeIntervalType.Hours, MajorStep = Dockables.AltitudeChart.HourStep(to - from) / 24.0,
+                Key = "time", Position = AxisPosition.Bottom, StringFormat = "HH:mm", Minimum = X(viewFrom), Maximum = X(viewTo),
+                AbsoluteMinimum = X(from), AbsoluteMaximum = X(to), MinimumRange = MinView.TotalDays, IsZoomEnabled = true, IsPanEnabled = true,
+                IntervalType = DateTimeIntervalType.Minutes, MajorStep = TimeStep(viewTo - viewFrom).TotalDays,
                 TextColor = colors.Text, TicklineColor = colors.Border, AxislineColor = colors.Border,
                 MajorGridlineStyle = LineStyle.Solid, MajorGridlineColor = OxyColor.FromAColor(30, colors.Text), MinorTickSize = 0,
             });
             model.Axes.Add(new LinearAxis {
                 Key = "lane", Position = AxisPosition.Left, StartPosition = 1, EndPosition = share, Minimum = -0.85, Maximum = lanes.Count - 0.45,
                 MajorStep = 1, MinorTickSize = 0, MajorTickSize = 0, IsZoomEnabled = false, IsPanEnabled = false, TextColor = colors.Text,
-                LabelFormatter = v => Math.Abs(v - Math.Round(v)) < 1e-6 && v > -0.5 && v < lanes.Count - 0.5 ? labels[(int)Math.Round(v)] : "",
+                LabelFormatter = _ => "", AxislineStyle = LineStyle.None,
             });
             NightPlanChart.AddTwilight(model, n.Twilight, colors, from, to);
             // A faint band behind every other target lane, and a line between "Not imaging" and the targets.
@@ -125,13 +134,13 @@ namespace Nina.Plugin.TargetStatus.Session {
             }
 
             var bars = new NightPlanChart.BlockSeries {
-                XAxisKey = "time", YAxisKey = "lane", TextColor = OxyColors.Black, StrokeThickness = 0, FontSize = 10, NightLength = to - from, HatchColor = colors.Text, HalfBar = half,
+                XAxisKey = "time", YAxisKey = "lane", TextColor = OxyColors.Black, StrokeThickness = 0, FontSize = 10, NightLength = viewTo - viewFrom, HatchColor = colors.Text, HalfBar = half,
             };
             var warn = new NightPlanChart.BlockSeries {
-                XAxisKey = "time", YAxisKey = "lane", TextColor = colors.Text, StrokeThickness = 0, FontSize = 10, NightLength = to - from, HatchColor = colors.Warning, HalfBar = half,
+                XAxisKey = "time", YAxisKey = "lane", TextColor = colors.Text, StrokeThickness = 0, FontSize = 10, NightLength = viewTo - viewFrom, HatchColor = colors.Warning, HalfBar = half,
             };
             var planned = new NightPlanChart.BlockSeries {
-                XAxisKey = "time", YAxisKey = "lane", TextColor = colors.Text, StrokeThickness = 0, FontSize = 10, NightLength = to - from, HatchColor = colors.Text, HalfBar = half,
+                XAxisKey = "time", YAxisKey = "lane", TextColor = colors.Text, StrokeThickness = 0, FontSize = 10, NightLength = viewTo - viewFrom, HatchColor = colors.Text, HalfBar = half,
             };
 
             // Lane 0: activities in colour, waits and gaps hatched, waiting on safety hatched in the warning colour.
@@ -193,6 +202,25 @@ namespace Nina.Plugin.TargetStatus.Session {
             model.Series.Add(planned);
             if (hfr) { AddHfr(model, n); }
             if (rh) { AddHumidity(model, n); }
+            // Names last, over everything: from the lane's first bar (the chart's left edge if that is cut off), kept inside the plot.
+            var first = new Dictionary<int, DateTime> { [0] = from };
+            void Seen(string lane, DateTime start) {
+                int i = lanes.IndexOf(lane);
+                if (i > 0 && start < to) { first[i] = first.TryGetValue(i, out var t) && t < start ? t : start < from ? from : start; }
+            }
+            foreach (var e in n.Exposures) { Seen(e.Lane, e.Exposure.Start); }
+            foreach (var r in n.Runs) { Seen(r.Lane, r.Start); }
+            if (n.Current is { } now) { Seen(now.Lane, now.Start); }
+            if (showPlan) {
+                foreach (var p in n.Plan) { Seen(p.Lane, p.Start); }
+                foreach (var p in n.PastPlan) { Seen(p.Lane, p.Start); }
+            }
+            for (int i = 0; i < lanes.Count; i++) {
+                model.Annotations.Add(new LaneLabel {
+                    XAxisKey = "time", YAxisKey = "lane", Text = labels[i], Lane = i, Half = half, Start = X(first.GetValueOrDefault(i, from)),
+                    TextColor = colors.Text, FontSize = 11, Backdrop = OxyColor.FromAColor(150, colors.Background), Layer = AnnotationLayer.AboveSeries,
+                });
+            }
             if (n.IsLive) { NightPlanChart.AddLine(model, n.Now, "now", colors.Warning, LineStyle.Solid, from, to, thickness: 2); }
             return model;
         }
@@ -268,6 +296,51 @@ namespace Nina.Plugin.TargetStatus.Session {
         }
 
         private static double X(DateTime t) => DateTimeAxis.ToDouble(t);
+
+        /// <summary>The shortest stretch the chart zooms to.</summary>
+        public static readonly TimeSpan MinView = TimeSpan.FromMinutes(10);
+
+        /// <summary>The zoomed stretch, kept within the night and no shorter than <see cref="MinView"/>; all of the night when not zoomed.</summary>
+        public static (DateTime From, DateTime To) View(DateTime from, DateTime to, (DateTime From, DateTime To)? view) {
+            if (view is not { } v || v.To <= v.From) { return (from, to); }
+            var length = TimeSpan.FromTicks(Math.Min(Math.Max(MinView.Ticks, (v.To - v.From).Ticks), (to - from).Ticks));
+            var start = v.From < from ? from : v.From + length > to ? to - length : v.From;
+            return (start, start + length);
+        }
+
+        /// <summary>Time labels for a stretch: every 1–4 hours for a night, down to every 5 minutes zoomed in.</summary>
+        public static TimeSpan TimeStep(TimeSpan length) {
+            if (length.TotalHours > 5) { return TimeSpan.FromHours(Dockables.AltitudeChart.HourStep(length)); }
+            int minutes = new[] { 5, 10, 15, 30, 60 }.FirstOrDefault(m => length.TotalMinutes / m <= 8, 60);
+            return TimeSpan.FromMinutes(minutes);
+        }
+
+        private static string Trim(string s, int length) => s.Length <= length ? s : s[..(length - 1)] + "…";
+
+        /// <summary>
+        /// A lane's name, just above its bars, starting where its first bar starts; moved left if it would run off the plot.
+        /// On a faint backdrop, so it reads over the moon's curve and the twilight shading.
+        /// </summary>
+        internal sealed class LaneLabel : Annotation {
+            public string Text { get; init; }
+            public int Lane { get; init; }
+            public double Half { get; init; }
+            public double Start { get; init; }
+            public OxyColor Backdrop { get; init; }
+
+            public override OxyRect GetClippingRect() => PlotModel.PlotArea;
+
+            public override void Render(IRenderContext rc) {
+                if (string.IsNullOrEmpty(Text)) { return; }
+                var area = PlotModel.PlotArea;
+                var size = rc.MeasureText(Text, ActualFont, FontSize, FontWeights.Normal);
+                double barTop = Math.Min(YAxis.Transform(Lane - Half), YAxis.Transform(Lane + Half));
+                double x = Math.Max(area.Left + 4, Math.Min(XAxis.Transform(Start), area.Right - size.Width - 6));
+                double y = Math.Max(area.Top + 1, barTop - size.Height - 1);
+                rc.DrawRectangle(new OxyRect(x - 2, y, size.Width + 4, size.Height), Backdrop, OxyColors.Undefined, 0, EdgeRenderingMode.PreferSharpness);
+                rc.DrawText(new ScreenPoint(x, y), Text, ActualTextColor, ActualFont, FontSize, FontWeights.Normal, 0, HorizontalAlignment.Left, VerticalAlignment.Top);
+            }
+        }
 
         /// <summary>
         /// An unsafe period over the whole plot, lanes and HFR strip: a tint with bold warning stripes (below the bars), or

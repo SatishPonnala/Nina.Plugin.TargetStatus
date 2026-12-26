@@ -156,7 +156,9 @@ It is display only. TS also applies rules that aren't drawn, such as the meridia
 Imaging tab → add **Session Timeline** from the panel menu. Where the Night Plan shows what Target Scheduler *plans*, this
 shows what *happens*: one picture of the whole night, from dusk to dawn, that answers "what has it done, what is it doing,
 what comes next". It uses the Night Plan's colours: one colour per filter, hatching for time not imaging, the same
-twilight shading and the orange "now" line.
+twilight shading and the orange "now" line. It runs from civil dusk to civil dawn with only a sliver of daylight either
+side (under 5% of the width together), even when the sequence was started in the afternoon or has been running for days;
+anything done in daylight beyond that is cut off.
 
 - **Not imaging** (top lane): every stretch without a light frame, coloured by what was going on: slew, center (plate
   solve), autofocus, meridian flip, guiding start, dither, calibration frames, camera cooling, other instructions.
@@ -164,7 +166,8 @@ twilight shading and the orange "now" line.
   from top to bottom, every lane and the HFR strip, with bold warning stripes, dashed edges and ⚠ signs. Dark time with nothing going on is hatched too, and its tooltip says why: the sequence wasn't running,
   or nothing was recorded at all (NINA not running).
 - **One lane per target**, as "Target (Project)": every saved light frame in its filter's colour, each run of frames
-  outlined and named. Hover a frame for its time, HFR, stars and guiding RMS. Under each lane's name: frames so far against
+  outlined and named. The lane's name is written inside the chart, just above its first bar (no column of names on the
+  left, so the chart gets the full width). Hover a frame for its time, HFR, stars and guiding RMS. After the name: frames so far against
   the subs TS planned tonight ("50/115 frames · 50m"), or "45 planned" before the first. Every tooltip of a target also says
   "Tonight: 9 of 24 planned subs (Ha 6/12 · OIII 3/12)", counted over every visit TS planned for it tonight, and the
   target's overall goal from TS's database as it stands now ("Goal: Ha 40/60 · OIII 12/60 · 35% done"). When TS
@@ -182,6 +185,10 @@ twilight shading and the orange "now" line.
   whatever else the device reports: cloud cover, sky temperature, sky quality, wind, rain, pressure. The
   **Humidity** figure shows the latest reading (the night's range for an earlier night); its tooltip gives each
   source's range and last reading. Where readings stopped (NINA closed, device disconnected) the line breaks.
+- **Zoom and pan**, as in a trading chart: the mouse wheel zooms the time around the pointer (down to 10 minutes), a drag
+  pans along the night, Shift+drag draws a box to zoom to. **Reset zoom** (top right, while zoomed) or a double-click shows
+  the whole night again; Shift+wheel scrolls the lanes. The zoom stays while the chart refreshes, and bar names and time
+  labels follow what is on show. Clicking a frame still opens its live stack.
 - **Splitters:** drag the grip on the edge above the strips to make them taller or shorter than the lanes, and the grip
   between the HFR and humidity strips to share their room differently. The heights are saved per NINA profile.
 - **Moon:** its phase beside the night's name ("Waxing gibbous 72% · sets 03:40") and as the icon of the moon button,
@@ -411,7 +418,7 @@ through the plugin's own `SessionLog` and `SessionLayout`, so it shows what NINA
   (`%LOCALAPPDATA%\NINA\TargetStatus\Sessions\*.json`); save the simulated record as JSON or the panel as a PNG.
 
 Command-line options for screenshots: `--theme n`, `--scenario n` (0–6, in the order above), `--at HH:mm` and `--png file.png`
-(save a picture of the panel and exit; with `--settings`, of the settings tab instead), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
+(save a picture of the panel and exit; with `--settings`, of the settings tab instead; `--zoom 22:30-00:30` zooms the chart first), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
 
 The right-hand "Preview controls" panel switches colour schema and sample target, changes the scheduler
 status, and simulates image saves, grading, filter changes and a database error. Its "Sequence rows" tab shows the

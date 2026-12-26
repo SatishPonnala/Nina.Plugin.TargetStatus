@@ -283,8 +283,24 @@ namespace Nina.Plugin.TargetStatus.Tests {
 
             var n = SessionLayout.Build(log, Twilight, H(20), live: true);
 
-            Assert.Equal(H(17), n.From); // civil dusk 17:30 less the margin
+            Assert.Equal(H(17.5) - TimeSpan.FromMinutes(13 * 60 * 0.025), n.From); // civil dusk 17:30, less 2.5% of the 13 h night
             Assert.All(n.Idle, i => Assert.True(i.Start >= n.From));
+        }
+
+        [Fact]
+        public void Layout_ASequenceStartedInTheAfternoon_ShowsAtMost5PercentDaylight() {
+            var log = new SessionLog { Night = Day };
+            log.Activities.Add(Span(14.5, 15, ActivityKind.Camera, "Cooling the camera"));
+            log.Activities.Add(Span(15, 16, ActivityKind.Slewing, "Slewing"));
+            log.AddExposure(Frame(16)); // a test frame in daylight
+            log.AddExposure(Frame(19.2));
+            log.Activities.Add(Span(30.6, 31, ActivityKind.Other, "Parking")); // after civil dawn
+
+            var n = SessionLayout.Build(log, Twilight, H(20), live: true);
+
+            var daylight = (H(17.5) - n.From) + (n.To - H(30.5));
+            Assert.True(daylight.TotalMinutes / (n.To - n.From).TotalMinutes <= 0.05, $"{daylight} of daylight in {n.To - n.From}");
+            Assert.All(n.Idle, i => Assert.True(i.Start >= n.From && i.End <= n.To));
         }
 
         [Fact]
@@ -486,6 +502,68 @@ namespace Nina.Plugin.TargetStatus.Tests {
             } finally {
                 LiveStackImages.Current = saved;
             }
+        }
+
+        [Fact]
+        public void Chart_NamesEachLane_AboveItsFirstBar_InsideThePlot() {
+            var log = new SessionLog { Night = Day };
+            log.AddExposure(Frame(20, target: "M 42", project: "Orion"));
+            log.AddExposure(Frame(29, target: "Late target with a really very long name that goes on", project: "Winter"));
+            var n = SessionLayout.Build(log, Twilight, H(30), live: false);
+            var model = SessionChart.Build(n, Dark, showPlan: true, showHfr: false, height: 400);
+            OxyPlot.SvgExporter.ExportToString(model, 900, 400, false);
+
+            var lane = model.Axes.First(a => a.Key == "lane");
+            var time = model.Axes.First(a => a.Key == "time");
+            Assert.Equal("", lane.LabelFormatter(1)); // no column of names on the left
+            var labels = model.Annotations.OfType<SessionChart.LaneLabel>().ToList();
+            Assert.Equal(3, labels.Count);
+            Assert.Equal(SessionChart.IdleLane, labels[0].Text);
+            Assert.StartsWith("M 42 (Orion)  ·  1 frame", labels[1].Text); // name, then its frames
+            Assert.StartsWith("Late target", labels[2].Text);
+            var m42 = labels[1];
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(H(20)), m42.Start, 6);
+            Assert.True(m42.Text.Length <= 80);
+            var late = labels[2];
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(H(29)), late.Start, 6);
+            Assert.True(time.Transform(late.Start) < model.PlotArea.Right);
+        }
+
+        [Fact]
+        public void Chart_ZoomsAndPans_WithinTheNight_AndNamesBarsForTheStretchShown() {
+            var log = new SessionLog { Night = Day };
+            log.AddExposure(Frame(20, "Ha", 60));
+            log.AddExposure(Frame(20.02, "Ha", 60)); // a 3-minute run: too short to name across the night
+            var n = SessionLayout.Build(log, Twilight, H(30), live: false);
+
+            var whole = SessionChart.Build(n, Dark, showPlan: true, showHfr: false, height: 400);
+            var zoomed = SessionChart.Build(n, Dark, showPlan: true, showHfr: false, height: 400, view: (H(19.5), H(21.5)));
+            var closer = SessionChart.Build(n, Dark, showPlan: true, showHfr: false, height: 400, view: (H(19.9), H(20.2)));
+            var time = (OxyPlot.Axes.DateTimeAxis)zoomed.Axes.First(a => a.Key == "time");
+
+            Assert.True(time.IsZoomEnabled && time.IsPanEnabled);
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(H(19.5)), time.Minimum, 6);
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(H(21.5)), time.Maximum, 6);
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(n.From), time.AbsoluteMinimum, 6); // never panned past the night
+            Assert.Equal(OxyPlot.Axes.DateTimeAxis.ToDouble(n.To), time.AbsoluteMaximum, 6);
+            Assert.Equal(TimeSpan.FromMinutes(15).TotalDays, time.MajorStep, 6); // 2 h: a label every 15 minutes
+            Assert.True(zoomed.Axes.Where(a => a.Key != "time").All(a => !a.IsZoomEnabled && !a.IsPanEnabled)); // only time zooms
+            // The run's filter name fits in its bar once zoomed in.
+            static string Named(OxyPlot.PlotModel m) => m.Series.OfType<NightPlanChart.BlockSeries>().First().Items.Select(i => i.Title).FirstOrDefault(t => t != null);
+            Assert.Null(Named(whole));
+            Assert.Equal("Ha", Named(closer));
+        }
+
+        [Fact]
+        public void Chart_View_StaysWithinTheNight_AndNoShorterThanTenMinutes() {
+            DateTime from = H(17), to = H(31);
+            Assert.Equal((from, to), SessionChart.View(from, to, null));
+            Assert.Equal((H(22), H(22) + SessionChart.MinView), SessionChart.View(from, to, (H(22), H(22.01))));
+            Assert.Equal((from, H(19)), SessionChart.View(from, to, (H(15), H(17)))); // slid back inside
+            Assert.Equal((H(29), to), SessionChart.View(from, to, (H(30), H(32))));
+            Assert.Equal((from, to), SessionChart.View(from, to, (H(10), H(40))));
+            Assert.Equal(TimeSpan.FromHours(3), SessionChart.TimeStep(TimeSpan.FromHours(14)));
+            Assert.Equal(TimeSpan.FromMinutes(5), SessionChart.TimeStep(TimeSpan.FromMinutes(30)));
         }
     }
 }

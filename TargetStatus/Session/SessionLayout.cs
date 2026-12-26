@@ -102,6 +102,8 @@ namespace Nina.Plugin.TargetStatus.Session {
     /// <summary>Lays out a <see cref="SessionLog"/>. Pure functions, tested directly.</summary>
     public static class SessionLayout {
         private static readonly TimeSpan Margin = TimeSpan.FromMinutes(30);
+        /// <summary>Daylight shown before dusk and after dawn, each as a share of the night: 2.5% each, under 5% of the chart together.</summary>
+        internal const double DaylightShare = 0.025;
         private static readonly TimeSpan MinPiece = TimeSpan.FromSeconds(1);
         /// <summary>Frames this close together, of the same filter and length, form one run.</summary>
         private static readonly TimeSpan RunGap = TimeSpan.FromMinutes(3);
@@ -126,21 +128,24 @@ namespace Nina.Plugin.TargetStatus.Session {
             string LaneOf(string project, string target) =>
                 Lane(string.IsNullOrEmpty(project) && target != null && planProjects.TryGetValue(target, out var p) ? p : project, target);
 
-            // Range: civil dusk to dawn with a margin, widened to whatever was done or planned outside it. Waiting doesn't
-            // count: Target Scheduler waiting from noon for dusk would otherwise stretch the chart over the whole afternoon.
+            // Range: civil dusk to dawn, with a little daylight either side: together at most 5% of the chart, so a sequence
+            // started in the afternoon (or running for days) doesn't spend the chart on daylight. Whatever happens in daylight
+            // beyond that is cut off. With no twilight known: whatever was done or planned, with a margin. Waiting doesn't count:
+            // Target Scheduler waiting from noon for dusk would otherwise stretch the chart over the whole afternoon.
             var lights = log.Exposures.Where(e => e.End > e.Start).ToList();
             var busy = log.Activities.Where(a => a.Kind != ActivityKind.Stopped).ToList();
-            var times = lights.SelectMany(e => new[] { e.Start, e.End }).Concat(busy.Where(a => !GapKinds.Contains(a.Kind)).SelectMany(a => new[] { a.Start, a.End }))
-                .Concat(log.Planned.Where(v => !v.IsWait).SelectMany(v => new[] { v.Start, v.End })).ToList();
             var civil = twilight.Civil ?? dark;
-            DateTime from = civil != null ? civil.Dusk - Margin : times.Count > 0 ? times.Min() - Margin : log.Night.AddHours(18);
-            DateTime to = civil != null ? civil.Dawn + Margin : times.Count > 0 ? times.Max() + Margin : log.Night.AddDays(1).AddHours(6);
-            if (times.Count > 0) {
-                var lo = times.Min() - TimeSpan.FromMinutes(10);
-                var hi = times.Max() + TimeSpan.FromMinutes(10);
+            DateTime from, to;
+            if (civil != null && civil.Dawn > civil.Dusk) {
+                var daylight = TimeSpan.FromTicks((long)((civil.Dawn - civil.Dusk).Ticks * DaylightShare));
+                (from, to) = (civil.Dusk - daylight, civil.Dawn + daylight);
+            } else {
+                var times = lights.SelectMany(e => new[] { e.Start, e.End }).Concat(busy.Where(a => !GapKinds.Contains(a.Kind)).SelectMany(a => new[] { a.Start, a.End }))
+                    .Concat(log.Planned.Where(v => !v.IsWait).SelectMany(v => new[] { v.Start, v.End })).ToList();
+                from = times.Count > 0 ? times.Min() - Margin : log.Night.AddHours(18);
+                to = times.Count > 0 ? times.Max() + Margin : log.Night.AddDays(1).AddHours(6);
                 // Never more than a day: stray records from the next night don't belong here.
-                if (lo < from && from - lo < TimeSpan.FromHours(12)) { from = lo; }
-                if (hi > to && hi - to < TimeSpan.FromHours(12)) { to = hi; }
+                if (to - from > TimeSpan.FromHours(24)) { to = from.AddHours(24); }
             }
             var liveEnd = live ? (now < to ? now : to) : to;
 

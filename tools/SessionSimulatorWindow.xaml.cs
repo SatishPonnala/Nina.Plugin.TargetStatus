@@ -51,7 +51,9 @@ namespace Nina.Plugin.TargetStatus.Preview {
         private Window settingsWindow;
 
         /// <param name="settingsPng">Save a picture of the settings tab (not the panel) to this file.</param>
-        public SessionSimulatorWindow(int theme = 0, int scenario = 0, TimeSpan? at = null, string png = null, string settingsPng = null) {
+        /// <param name="zoom">Zoom the chart to this stretch of the night (times of day), as the wheel or a box would.</param>
+        public SessionSimulatorWindow(int theme = 0, int scenario = 0, TimeSpan? at = null, string png = null, string settingsPng = null,
+                                      (TimeSpan From, TimeSpan To)? zoom = null) {
             InitializeComponent();
             Panel.DataContext = model;
             model.Picked = OpenNight;
@@ -69,6 +71,10 @@ namespace Nina.Plugin.TargetStatus.Preview {
             if (at is TimeSpan t) { SetNow(night + (t < TimeSpan.FromHours(12) ? t + TimeSpan.FromDays(1) : t)); }
             model.Settings = conditions;
             conditions.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Refresh));
+            if (zoom is { } z) {
+                DateTime Of(TimeSpan t) => night + (t < TimeSpan.FromHours(12) ? t + TimeSpan.FromDays(1) : t);
+                ContentRendered += (_, _) => Panel.ZoomTo(Of(z.From), Of(z.To));
+            }
             if (png != null) {
                 ContentRendered += (_, _) => Dispatcher.BeginInvoke(new Action(() => {
                     if (settingsPng == null) { SavePng(png); Application.Current.Shutdown(); return; }

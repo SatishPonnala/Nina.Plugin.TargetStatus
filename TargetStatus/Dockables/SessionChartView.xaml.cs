@@ -63,15 +63,31 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             SetResourceReference(EdgeBrushProperty, "BorderBrush");
             SetResourceReference(WarnBrushProperty, "NotificationWarningBrush");
 
-            // Hover for details; no zoom or pan. The wheel scrolls the lanes.
+            // Hover for details. Zoom and pan the time, as in a trading chart: the wheel zooms around the pointer, a drag pans,
+            // Shift+drag draws a box to zoom to, a double-click (or Reset zoom) shows the whole night again. Shift+wheel scrolls the lanes.
             var controller = new PlotController();
             controller.UnbindAll();
             controller.BindMouseEnter(PlotCommands.HoverTrack);
+            controller.BindMouseWheel(PlotCommands.ZoomWheel);
+            controller.BindMouseDown(OxyMouseButton.Left, PlotCommands.PanAt);
+            controller.BindMouseDown(OxyMouseButton.Left, OxyModifierKeys.Shift, PlotCommands.ZoomRectangle);
+            controller.BindMouseDown(OxyMouseButton.Left, OxyModifierKeys.None, 2, new DelegatePlotCommand<OxyMouseDownEventArgs>((_, _, e) => {
+                e.Handled = true;
+                ResetZoom();
+            }));
             Chart.Controller = controller;
             Chart.PreviewMouseWheel += (_, e) => {
+                if (Keyboard.Modifiers != ModifierKeys.Shift) { return; }
                 e.Handled = true;
                 Scroller.ScrollToVerticalOffset(Scroller.VerticalOffset - e.Delta / 3.0);
             };
+            zoomSettled.Tick += (_, _) => {
+                // Redraw once the zoom settles (bar names and time steps for the new stretch), never in the middle of a drag.
+                if (Mouse.LeftButton == MouseButtonState.Pressed) { return; }
+                zoomSettled.Stop();
+                Draw();
+            };
+            ResetZoomButton.Click += (_, _) => ResetZoom();
             Scroller.SizeChanged += (_, e) => { if (e.HeightChanged) { Draw(); } };
             Legend.SizeChanged += (_, e) => { if (e.HeightChanged) { Draw(); } };
             // A frame with a live stack: a hand over it, and a click shows the stack in the image panel.
@@ -79,13 +95,19 @@ namespace Nina.Plugin.TargetStatus.Dockables {
                 if (drag != Edge.None) { return; }
                 Chart.Cursor = LiveStackImages.Opener != null && StackAt(e.GetPosition(Chart)) != null ? Cursors.Hand : null;
             };
-            Chart.MouseLeftButtonUp += (_, e) => {
+            // A click, not a drag: the chart takes the button for panning, so watch it on the way down and up.
+            Chart.PreviewMouseLeftButtonDown += (_, e) => pressedAt = e.GetPosition(Chart);
+            Chart.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) => {
+                var at = e.GetPosition(Chart);
+                bool click = pressedAt is { } down && (at - down).Length < 4 && Keyboard.Modifiers == ModifierKeys.None;
+                pressedAt = null;
+                if (!click) { return; }
                 try {
-                    if (StackAt(e.GetPosition(Chart)) is { } stack && LiveStackImages.Opener is { } open) { open(stack); e.Handled = true; }
+                    if (StackAt(at) is { } stack && LiveStackImages.Opener is { } open) { open(stack); e.Handled = true; }
                 } catch (Exception ex) {
                     Logger.Warning($"TargetStatus: Session: could not show the live stack: {ex.Message}");
                 }
-            };
+            }), handledEventsToo: true);
 
             // The splitters: a grip on the edge between the lanes and the strips, and one between the HFR and humidity strips.
             stripsGrip = MakeGrip(Edge.Strips, "Drag to resize the strips below");
@@ -133,12 +155,53 @@ namespace Nina.Plugin.TargetStatus.Dockables {
                     : Math.Max(Math.Min(room, SessionChart.MaxHeight(night, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels)),
                                SessionChart.MinHeight(night, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels));
                 Chart.Height = height;
-                Chart.Model = SessionChart.Build(night, colors, vm.ShowPlan, vm.ShowHfr, height, vm.ShowMoon, vm.ShowHumidity, hfrPixels, rhPixels);
+                // A zoom belongs to its night: another night starts whole.
+                if (zoomNight != night.Night) { zoom = null; zoomNight = night.Night; }
+                var model = SessionChart.Build(night, colors, vm.ShowPlan, vm.ShowHfr, height, vm.ShowMoon, vm.ShowHumidity, hfrPixels, rhPixels, zoom);
+#pragma warning disable CS0618 // AxisChanged: still OxyPlot 2.2's way to hear of a zoom or pan
+                if (model.Axes.FirstOrDefault(a => a.Key == "time") is { } time) { time.AxisChanged += OnZoomed; }
+#pragma warning restore CS0618
+                Chart.Model = model;
+                ResetZoomButton.Visibility = zoom != null ? Visibility.Visible : Visibility.Collapsed;
                 PlaceGripsWhenDrawn();
                 Legend.ItemsSource = LegendFor(night, colors, vm.ShowPlan, vm.ShowMoon, vm.ShowHumidity);
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: Session: could not draw the chart: {ex}");
             }
+        }
+
+        // ---- Zoom ---------------------------------------------------------------------------------------------------------
+
+        /// <summary>The stretch of the night zoomed to; null: all of it. Kept while the chart refreshes.</summary>
+        private (DateTime From, DateTime To)? zoom;
+        private DateTime zoomNight;
+        private Point? pressedAt;
+        private readonly System.Windows.Threading.DispatcherTimer zoomSettled = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+        private void OnZoomed(object sender, OxyPlot.Axes.AxisChangedEventArgs e) {
+            if (sender is not OxyPlot.Axes.Axis axis || vm?.Night is not { } night) { return; }
+            var from = OxyPlot.Axes.DateTimeAxis.ToDateTime(axis.ActualMinimum, TimeSpan.FromSeconds(1));
+            var to = OxyPlot.Axes.DateTimeAxis.ToDateTime(axis.ActualMaximum, TimeSpan.FromSeconds(1));
+            // Back to (nearly) the whole night: not zoomed.
+            zoom = (to - from).TotalSeconds >= (night.To - night.From).TotalSeconds - 60 ? null : (from, to);
+            ResetZoomButton.Visibility = zoom != null ? Visibility.Visible : Visibility.Collapsed;
+            zoomSettled.Stop();
+            zoomSettled.Start();
+        }
+
+        /// <summary>Zooms to a stretch of the night shown, as the wheel or a box would (the simulator uses it).</summary>
+        public void ZoomTo(DateTime from, DateTime to) {
+            if (vm?.Night is not { } night) { return; }
+            zoomNight = night.Night;
+            zoom = SessionChart.View(night.From, night.To, (from, to));
+            Draw();
+        }
+
+        private void ResetZoom() {
+            zoomSettled.Stop();
+            if (zoom == null) { return; }
+            zoom = null;
+            Draw();
         }
 
         // ---- Splitters ----------------------------------------------------------------------------------------------------

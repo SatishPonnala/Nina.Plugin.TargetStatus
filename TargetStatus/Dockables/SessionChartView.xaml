@@ -190,6 +190,8 @@
             <ToggleButton DockPanel.Dock="Right" Style="{StaticResource NavToggle}" Content="HFR" IsChecked="{Binding ShowHfr}" ToolTip="Show or hide each frame's HFR under the lanes" />
             <ToggleButton DockPanel.Dock="Right" Style="{StaticResource NavToggle}" Content="Plan" IsChecked="{Binding ShowPlan}"
                           ToolTip="Show or hide Target Scheduler's plan: faint bars for what is still to come, a thin line under each lane for what was planned" />
+            <Button x:Name="ResetZoomButton" DockPanel.Dock="Right" Style="{StaticResource NavButton}" Content="Reset zoom" Margin="4,0,0,0" Visibility="Collapsed"
+                    ToolTip="Show the whole night again (or double-click the chart). Wheel: zoom · drag: pan · Shift+drag: zoom to a box · Shift+wheel: scroll the lanes" />
             <Button DockPanel.Dock="Right" Style="{StaticResource NavButton}" Content="⟳" Margin="4,0,0,0" Command="{Binding RefreshPlanCommand}"
                     Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}" ToolTip="Ask Target Scheduler for a fresh plan of the rest of the night" />
             <!-- "Waxing crescent 16% · sets 21:06" beside the night's name. -->
