@@ -5,6 +5,7 @@ using NINA.Plugin.Interfaces;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
+using Nina.Plugin.TargetStatus.Altitudes;
 using Nina.Plugin.TargetStatus.Dockables;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using Nina.Plugin.TargetStatus.Sequence;
@@ -63,10 +64,19 @@ namespace Nina.Plugin.TargetStatus {
                 NightPlan = NightPlanViewModel.ForNina(profileService);
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: NightPlan: could not start: {ex}");
-            }        }
+            }
+            try {
+                Altitudes = AltitudeSkyViewModel.ForNina(profileService);
+            } catch (Exception ex) {
+                Logger.Error($"TargetStatus: Altitudes: could not start: {ex}");
+            }
+        }
 
         /// <summary>The Options page, bound by its template ("Target Status_Options").</summary>
         public NightPlanViewModel NightPlan { get; }
+
+        /// <summary>The Options page's Target Altitudes tab: every target's altitude on a chosen night.</summary>
+        public AltitudeSkyViewModel Altitudes { get; }
 
         /// <summary>The Options page's Session Timeline tab: where humidity is read from.</summary>
         public ConditionsOptionsVM Conditions { get; }
@@ -81,6 +91,7 @@ namespace Nina.Plugin.TargetStatus {
             liveStackListener?.Dispose();
             sequenceMonitor?.Dispose();
             NightPlan?.Dispose();
+            Altitudes?.Dispose();
             return base.Teardown();
         }
     }

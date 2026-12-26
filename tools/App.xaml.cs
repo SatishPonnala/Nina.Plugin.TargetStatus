@@ -30,7 +30,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 foreach (var style in new[] { "ComboBox", "DatePicker", "TextBox" }) {
                     Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"pack://application:,,,/NINA.WPF.Base;component/Resources/Styles/{style}.xaml") });
                 }
-                new NightPlanPreviewWindow().Show();
+                string Value(string name) => Array.IndexOf(e.Args, name) is int i && i >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null;
+                new NightPlanPreviewWindow(int.TryParse(Value("--tab"), out int tab) ? tab : 0, Value("--pin"), Value("--png")).Show();
             } else {
                 new MainWindow().Show();
             }

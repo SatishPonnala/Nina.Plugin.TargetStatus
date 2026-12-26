@@ -1,25 +1,40 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    Runs twice: on .NET 8 against NINA 3.2 (what the plugin is built for) and on .NET 10 against NINA 3.3, where the
+    Target Scheduler installed for NINA 3.3 can be loaded, so the tests of TS's own rules run against the real thing.
+  -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <TargetFrameworks>net8.0-windows7.0;net10.0-windows7.0</TargetFrameworks>
     <UseWPF>true</UseWPF>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>Nina.Plugin.TargetStatus.Tests</AssemblyName>
     <RootNamespace>Nina.Plugin.TargetStatus.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
-    <NoWarn>$(NoWarn);NU1603;NU1701</NoWarn>
+    <NoWarn>$(NoWarn);NU1603;NU1701;NU1608</NoWarn>
+    <!-- NINA's native astronomy libraries (NOVAS, SOFA), which the package doesn't carry, from NINA's install if there is one. -->
+    <NinaExternal>$(ProgramFiles)\N.I.N.A. - Nighttime Imaging %27N%27 Astronomy\External</NinaExternal>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
-    <!-- Tests run outside NINA, so they need NINA's assemblies (incl. System.Data.SQLite) at runtime. -->
+  </ItemGroup>
+
+  <!-- Tests run outside NINA, so they need NINA's assemblies (incl. System.Data.SQLite) at runtime. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows7.0'">
     <PackageReference Include="NINA.Plugin" Version="3.2.0.9001" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows7.0'">
+    <PackageReference Include="NINA.Plugin" Version="3.3.0.1069-nightly" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="Fixtures\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NinaExternal)\JPLEPH" Link="External\JPLEPH" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(NinaExternal)\JPLEPH')" />
+    <None Include="$(NinaExternal)\x64\NOVAS\*" Link="External\x64\NOVAS\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(NinaExternal)')" />
+    <None Include="$(NinaExternal)\x64\SOFA\*" Link="External\x64\SOFA\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(NinaExternal)')" />
   </ItemGroup>
 
   <ItemGroup>

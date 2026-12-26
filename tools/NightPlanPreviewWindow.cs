@@ -1,3 +1,4 @@
+using Nina.Plugin.TargetStatus.Altitudes;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using Nina.Plugin.TargetStatus.Sequence;
 using System;
@@ -10,12 +11,53 @@ using System.Windows.Controls;
 
 namespace Nina.Plugin.TargetStatus.Preview {
 
-    /// <summary>The plugin's real Options page (the Night Plan) with a made-up night: <c>--night-plan</c>.</summary>
+    /// <summary>
+    /// The plugin's real Options page (the Night Plan and Target Altitudes tabs) with a made-up night: <c>--night-plan</c>.
+    /// <c>--tab n</c> opens a tab (0 Night Plan, 1 Target Altitudes, 2 Session Timeline), <c>--pin 2,5</c> pins those targets
+    /// on the Target Altitudes tab, and <c>--png file</c> saves a picture of the page and exits.
+    /// </summary>
     public sealed class NightPlanPreviewWindow : Window {
         /// <summary>What the Options template binds to.</summary>
-        public sealed record Page(NightPlanViewModel NightPlan);
+        public sealed record Page(NightPlanViewModel NightPlan, AltitudeSkyViewModel Altitudes);
 
         public NightPlanViewModel ViewModel { get; }
+        public AltitudeSkyViewModel Altitudes { get; }
+
+        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null) : this() {
+            Loaded += async (_, _) => {
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                if (Find<TabControl>(this) is { } tabs && tab > 0 && tab < tabs.Items.Count) { tabs.SelectedIndex = tab; }
+                if (pins != null || png != null) {
+                    await Task.Delay(1500); // the altitudes are worked out in the background
+                    foreach (var pin in (pins ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) {
+                        if (int.TryParse(pin, out int n) && n > 0 && n <= Altitudes.Rows.Count) { Altitudes.Toggle(Altitudes.Rows[n - 1]); }
+                    }
+                }
+                if (png != null) {
+                    await Task.Delay(500);
+                    var element = (FrameworkElement)((ScrollViewer)Content).Content;
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)element.ActualWidth + 24, (int)element.ActualHeight + 24, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    var visual = new System.Windows.Media.DrawingVisual();
+                    using (var dc = visual.RenderOpen()) {
+                        dc.DrawRectangle(Background, null, new Rect(0, 0, element.ActualWidth + 24, element.ActualHeight + 24));
+                        dc.DrawRectangle(new System.Windows.Media.VisualBrush(element), null, new Rect(12, 12, element.ActualWidth, element.ActualHeight));
+                    }
+                    bitmap.Render(visual);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using (var file = System.IO.File.Create(png)) { encoder.Save(file); }
+                    Application.Current.Shutdown();
+                }
+            };
+        }
+
+        private static T Find<T>(DependencyObject root) where T : DependencyObject {
+            for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++) {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+                if (child is T found || (found = Find<T>(child)) != null) { return found; }
+            }
+            return null;
+        }
 
         public NightPlanPreviewWindow() {
             Title = "Target Status - plugin page preview";
@@ -25,7 +67,11 @@ namespace Nina.Plugin.TargetStatus.Preview {
             ViewModel = new NightPlanViewModel(new SampleSource(), new TwilightCalculator(Sky), Profiles, moonCalculator: new MoonCalculator(MoonAltitude, MoonPhase),
                 targetAltitude: new TargetAltitude(Positions, (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                     (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15)));
-            var page = new ContentControl { Content = new Page(ViewModel), ContentTemplate = (DataTemplate)Application.Current.FindResource("Target Status_Options") };
+            Altitudes = new AltitudeSkyViewModel(() => new AltitudeSource("Gaps", new ObserverSite(31.5, -99.4, 600), az => az is > 60 and < 130 ? 22 : 8, SkyTargets),
+                new TwilightCalculator(Sky), new MoonCalculator(MoonAltitude, MoonPhase), (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15),
+                (t, _) => SunAltitude(t), siderealTime: (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
+                filterRules: _ => new PreviewRules());
+            var page = new ContentControl { Content = new Page(ViewModel, Altitudes), ContentTemplate = (DataTemplate)Application.Current.FindResource("Target Status_Options") };
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), Content = page };
         }
 
@@ -33,6 +79,53 @@ namespace Nina.Plugin.TargetStatus.Preview {
         private static IReadOnlyDictionary<string, SkyPosition> Positions() => new Dictionary<string, SkyPosition> {
             ["NGC 7380"] = new(22.79, 58.1, 30), ["M 31 panel 2"] = new(0.71, 41.3, 30, 75), ["M 42"] = new(5.59, -5.4, 30), ["M 81"] = new(9.93, 69.1, 30),
         };
+
+        /// <summary>Every target, as Target Scheduler would list them, a few switched off or with stricter rules.</summary>
+        /// <summary>Stands in for Target Scheduler: darkness from the sun, moon avoidance as a plain separation from the moon.</summary>
+        private sealed class PreviewRules : IFilterRules {
+            public string Source => "Preview stand-in";
+            public bool? DarkEnough(DateTime time, FilterPlan plan) => null;
+            public MoonVerdict Moon(DateTime time, SkyTarget target, FilterPlan plan) {
+                var moon = new SkyPosition((17.5 + MoonAge(time) * 24 / 27.32) % 24, -15);
+                double R(double d) => d * Math.PI / 180;
+                double cos = Math.Sin(R(target.DecDegrees)) * Math.Sin(R(moon.DecDegrees))
+                           + Math.Cos(R(target.DecDegrees)) * Math.Cos(R(moon.DecDegrees)) * Math.Cos(R((target.RaHours - moon.RaHours) * 15));
+                double separation = Math.Acos(Math.Clamp(cos, -1, 1)) * 180 / Math.PI;
+                return new MoonVerdict(separation < plan.MoonSeparation, plan.MoonSeparation);
+            }
+        }
+
+        private static FilterPlan[] Plans(params (string Filter, TwilightLevel Twilight, double Moon)[] plans) => plans.Select(p => new FilterPlan(p.Filter, p.Filter) {
+            Label = p.Filter, Twilight = p.Twilight, MoonAvoidance = p.Moon > 0, MoonSeparation = p.Moon, MoonWidth = 7,
+        }).ToArray();
+
+        private static readonly IReadOnlyList<SkyTarget> SkyTargets = new[] {
+            new SkyTarget("NGC 7380 Wizard Nebula", "Wizard nebula", 22.79, 58.1) { MinAltitude = 30,
+                Filters = Plans(("Ha", TwilightLevel.Astronomical, 30), ("OIII", TwilightLevel.Nighttime, 70), ("SII", TwilightLevel.Astronomical, 30)) },
+            new SkyTarget("M 31 panel 2", "Andromeda mosaic", 0.71, 41.3) { MinAltitude = 30, MaxAltitude = 75,
+                Filters = Plans(("L", TwilightLevel.Nighttime, 140), ("R", TwilightLevel.Nighttime, 100), ("G", TwilightLevel.Nighttime, 100), ("B", TwilightLevel.Nighttime, 120)) },
+            new SkyTarget("M 42 Orion Nebula", "Orion", 5.59, -5.4) { MinAltitude = 30, Twilight = TwilightLevel.Astronomical,
+                Filters = Plans(("Ha", TwilightLevel.Nautical, 0), ("OIII", TwilightLevel.Astronomical, 90), ("SII", TwilightLevel.Nautical, 0)) },
+            new SkyTarget("M 81 Bode's Galaxy", "Galaxies", 9.93, 69.1) { MinAltitude = 30, MeridianWindowMinutes = 120 },
+            new SkyTarget("IC 434 Horsehead", "Orion", 5.68, -2.5) { MinAltitude = 30, UseCustomHorizon = true, HorizonOffset = 5 },
+            new SkyTarget("NGC 1499 California", "Perseus", 4.05, 36.4) { MinAltitude = 30, MinimumMinutes = 60 },
+            new SkyTarget("Sh2-240 Spaghetti", "Taurus", 5.65, 28.0) { MinAltitude = 30 },
+            new SkyTarget("NGC 2264 Cone Nebula", "Monoceros", 6.68, 9.9) { MinAltitude = 30, Inactive = "target disabled" },
+            new SkyTarget("IC 1396 Elephant's Trunk", "Cepheus", 21.65, 57.5) { MinAltitude = 30, Inactive = "project inactive" },
+            new SkyTarget("M 51 Whirlpool", "Galaxies", 13.5, 47.2) { MinAltitude = 30 },
+            new SkyTarget("NGC 2244 Rosette", "Monoceros", 6.53, 4.9) { MinAltitude = 30, Twilight = TwilightLevel.Nautical },
+            new SkyTarget("M 8 Lagoon", "Summer", 18.06, -24.4) { MinAltitude = 30, Inactive = "project closed" },
+            new SkyTarget("LBN 1089 Cloud in Antlia", "Low altitude", 10.5, -36) { MinAltitude = 10 },
+        };
+
+        /// <summary>The sun as the sample twilight has it: well down in the dark, and at each twilight's level in between.</summary>
+        private static double SunAltitude(DateTime t) {
+            var site = new ObserverSite(31.5, -99.4, 600);
+            var evening = t.Hour < 12 ? t.Date.AddDays(-1) : t.Date;
+            DarkPeriod Of(TwilightKind kind) { var (dusk, dawn) = Sky(kind, evening.AddHours(12), site); return new DarkPeriod(dusk.Value, dawn.Value); }
+            bool In(DarkPeriod p) => t >= p.Dusk && t <= p.Dawn;
+            return In(Of(TwilightKind.Astronomical)) ? -30 : In(Of(TwilightKind.Nautical)) ? -15 : In(Of(TwilightKind.Civil)) ? -9 : t.Hour is > 7 and < 17 ? 30 : -3;
+        }
 
         /// <summary>Sample moon: three days after new today, crossing the meridian 50 minutes later every day.</summary>
         private static double MoonAge(DateTime t) => (t - DateTime.Today).TotalDays + 3;

@@ -83,7 +83,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
         internal static string MoonTip(DateTime t, double alt, double angle) =>
             $"Moon\n{t:HH:mm}\nAltitude {alt:0}°{(alt <= 0 ? " (down)" : "")}\n{angle:0}° from the target";
 
-        private static DateTime Hour(DateTime t, bool up) {
+        internal static DateTime Hour(DateTime t, bool up) {
             var whole = new DateTime(t.Year, t.Month, t.Day, t.Hour, 0, 0, t.Kind);
             return up && whole < t ? whole.AddHours(1) : whole;
         }
@@ -167,7 +167,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             return model;
         }
 
-        private static void Shade(PlotModel model, DateTime from, DateTime to, DarkPeriod dark, OxyColor fill) {
+        internal static void Shade(PlotModel model, DateTime from, DateTime to, DarkPeriod dark, OxyColor fill) {
             if (dark == null) {
                 model.Annotations.Add(new RectangleAnnotation { MinimumX = X(from), MaximumX = X(to), Fill = fill, Layer = AnnotationLayer.BelowSeries });
                 return;
@@ -176,7 +176,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             if (dark.Dawn < to) { model.Annotations.Add(new RectangleAnnotation { MinimumX = X(dark.Dawn), MaximumX = X(to), Fill = fill, Layer = AnnotationLayer.BelowSeries }); }
         }
 
-        private static void Marker(PlotModel model, DateTime at, OxyColor color) => model.Annotations.Add(new LineAnnotation {
+        internal static void Marker(PlotModel model, DateTime at, OxyColor color) => model.Annotations.Add(new LineAnnotation {
             Type = LineAnnotationType.Vertical, X = X(at), Color = OxyColor.FromAColor(90, color), StrokeThickness = 1, LineStyle = LineStyle.Solid, Layer = AnnotationLayer.BelowSeries,
         });
 

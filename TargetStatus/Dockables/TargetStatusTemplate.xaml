@@ -5,6 +5,7 @@
     xmlns:local="clr-namespace:Nina.Plugin.TargetStatus.Dockables"
     xmlns:ninactrl="clr-namespace:NINA.CustomControlLibrary;assembly=NINA.CustomControlLibrary"
     xmlns:night="clr-namespace:Nina.Plugin.TargetStatus.NightPlanning"
+    xmlns:alt="clr-namespace:Nina.Plugin.TargetStatus.Altitudes"
     xmlns:ts="clr-namespace:Nina.Plugin.TargetStatus">
 
     <!-- Display settings editor, shown in the panel while its gear button is on. -->
@@ -234,12 +235,15 @@
 
     <!--
         Plugins → Target Status options page. NINA finds it by key: "<plugin name>_Options"; DataContext is the plugin.
-        Night Plan tab, and the Session Timeline's settings.
+        Night Plan tab, every target's altitude on a night, and the Session Timeline's settings.
     -->
     <DataTemplate x:Key="Target Status_Options">
         <TabControl>
             <TabItem Header="Night Plan">
                 <night:NightPlanView DataContext="{Binding NightPlan}" />
+            </TabItem>
+            <TabItem Header="Target Altitudes">
+                <alt:AltitudeSkyView DataContext="{Binding Altitudes}" />
             </TabItem>
             <TabItem Header="Session Timeline">
                 <ContentControl Content="{Binding Conditions}" ContentTemplate="{StaticResource TargetStatus_ConditionsOptions}" />

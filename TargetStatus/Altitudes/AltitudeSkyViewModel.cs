@@ -1,0 +1,359 @@
+using CommunityToolkit.Mvvm.Input;
+using NINA.Astrometry;
+using NINA.Core.Utility;
+using NINA.Profile.Interfaces;
+using Nina.Plugin.TargetStatus.Data;
+using Nina.Plugin.TargetStatus.NightPlanning;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using RelayCommand = CommunityToolkit.Mvvm.Input.RelayCommand;
+using TwilightCalculator = Nina.Plugin.TargetStatus.NightPlanning.TwilightCalculator;
+
+namespace Nina.Plugin.TargetStatus.Altitudes {
+
+    /// <summary>What the tab charts: the active profile's site and custom horizon, and its targets in Target Scheduler.</summary>
+    public sealed record AltitudeSource(string ProfileName, ObserverSite Site, Func<double, double?> Horizon, IReadOnlyList<SkyTarget> Targets);
+
+    /// <summary>
+    /// The plugin page's Target Altitudes tab: every Target Scheduler target's altitude on a chosen night, active or not,
+    /// with each one's imaging window. Read-only. UI thread only, except inside Task.Run.
+    /// </summary>
+    public sealed class AltitudeSkyViewModel : BaseINPC, IDisposable {
+        private const string Prefix = "TargetStatus: Altitudes:";
+
+        private readonly Func<AltitudeSource> load;
+        private readonly TwilightCalculator twilightCalculator;
+        private readonly MoonCalculator moonCalculator;
+        private readonly Func<DateTime, ObserverSite, SkyPosition> moonPosition;
+        private readonly Func<DateTime, ObserverSite, double> sunAltitude;
+        private readonly Func<DateTime, double, double> siderealTime;
+        private readonly Func<DateTime> now;
+        private readonly Func<ObserverSite, IFilterRules> filterRules;
+        private Action unhook;
+        private bool activated;
+        private int generation;
+
+        public AltitudeSkyViewModel(Func<AltitudeSource> load, TwilightCalculator twilightCalculator, MoonCalculator moonCalculator,
+                                    Func<DateTime, ObserverSite, SkyPosition> moonPosition, Func<DateTime, ObserverSite, double> sunAltitude,
+                                    Func<DateTime> now = null, Func<DateTime, double, double> siderealTime = null,
+                                    Func<ObserverSite, IFilterRules> filterRules = null) {
+            this.filterRules = filterRules; // null: darkness from the sun, no moon avoidance
+            this.load = load;
+            this.twilightCalculator = twilightCalculator;
+            this.moonCalculator = moonCalculator; // null: no moon curve or phase
+            this.moonPosition = moonPosition;
+            this.sunAltitude = sunAltitude;
+            this.siderealTime = siderealTime;
+            this.now = now ?? (() => DateTime.Now);
+            evening = Tonight();
+
+            TonightCommand = new RelayCommand(() => Evening = Tonight());
+            PreviousCommand = new RelayCommand(() => Evening = Evening.AddDays(-1));
+            NextCommand = new RelayCommand(() => Evening = Evening.AddDays(1));
+            RefreshCommand = new AsyncRelayCommand(ComputeAsync);
+            ClearPinsCommand = new RelayCommand(ClearPins);
+        }
+
+        public static AltitudeSkyViewModel ForNina(IProfileService profileService) {
+            AltitudeSource Load() {
+                var profile = profileService.ActiveProfile ?? throw new InvalidOperationException("No NINA profile is active.");
+                var site = ProfileSite.Of(profile) ?? throw new InvalidOperationException("The active profile has no location.");
+                var horizon = profile.AstrometrySettings?.Horizon;
+                var targets = new TsDatabase().LoadSkyTargets(profile.Id.ToString()).Select(ToSkyTarget).ToList();
+                return new AltitudeSource(profile.Name, site, horizon == null ? null : az => horizon.GetAltitude(az), targets);
+            }
+
+            var vm = new AltitudeSkyViewModel(Load, new TwilightCalculator(), new MoonCalculator(), TargetAltitude.NinaMoon,
+                (t, s) => AstroUtil.GetSunAltitude(t, new ObserverInfo { Latitude = s.Latitude, Longitude = s.Longitude, Elevation = s.Elevation }),
+                filterRules: site => TsFilterRules.TryCreate(site));
+            EventHandler changed = (_, _) => System.Windows.Application.Current?.Dispatcher.InvokeAsync(vm.OnProfileChanged);
+            profileService.ProfileChanged += changed;
+            vm.unhook = () => profileService.ProfileChanged -= changed;
+            return vm;
+        }
+
+        /// <summary>TS's row, precessed to today by NINA, with why TS won't image it if it is switched off.</summary>
+        internal static SkyTarget ToSkyTarget(TsSkyTarget r) {
+            var jnow = new Coordinates(Angle.ByHours(r.RaHours), Angle.ByDegree(r.DecDegrees), (Epoch)r.EpochCode).Transform(Epoch.JNOW);
+            return new SkyTarget(r.Name, r.ProjectName, jnow.RA, jnow.Dec) {
+                Inactive = InactiveReason(r.TargetActive, r.ProjectState), MinAltitude = r.MinAltitude, MaxAltitude = r.MaxAltitude,
+                UseCustomHorizon = r.UseCustomHorizon, HorizonOffset = r.HorizonOffset, MeridianWindowMinutes = r.MeridianWindowMinutes,
+                MinimumMinutes = r.MinimumMinutes, Twilight = (TwilightLevel)Math.Clamp(r.TwilightLevel ?? 0, 0, 3),
+                CatalogRaHours = r.RaHours, CatalogDecDegrees = r.DecDegrees, EpochCode = r.EpochCode, Filters = ToFilterPlans(r.Filters),
+            };
+        }
+
+        /// <summary>Labelled by filter, with the template's name too where the same filter appears twice.</summary>
+        internal static List<FilterPlan> ToFilterPlans(IReadOnlyList<TsFilterPlan> plans) {
+            var repeated = plans.GroupBy(p => p.FilterName).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+            return plans.Select(p => new FilterPlan(p.FilterName, p.TemplateName) {
+                Label = repeated.Contains(p.FilterName) ? $"{p.FilterName} · {p.TemplateName}" : p.FilterName,
+                Twilight = (TwilightLevel)Math.Clamp(p.TwilightLevel, 0, 3), MinutesOffset = p.MinutesOffset, MoonAvoidance = p.MoonAvoidanceEnabled,
+                MoonSeparation = p.MoonAvoidanceSeparation, MoonWidth = p.MoonAvoidanceWidth, MoonRelaxScale = p.MoonRelaxScale,
+                MoonRelaxMaxAltitude = p.MoonRelaxMaxAltitude, MoonRelaxMinAltitude = p.MoonRelaxMinAltitude, MoonDownEnabled = p.MoonDownEnabled,
+            }).ToList();
+        }
+
+        internal static string InactiveReason(bool targetActive, int projectState) => projectState switch {
+            0 => "draft project",
+            2 => "project inactive",
+            3 => "project closed",
+            _ when !targetActive => "target disabled",
+            _ => null,
+        };
+
+        /// <summary>The evening the night starts on: yesterday's until noon.</summary>
+        private DateTime Tonight() {
+            var t = now();
+            return (t.Hour < 12 ? t.AddDays(-1) : t).Date;
+        }
+
+        #region Inputs
+
+        private DateTime evening;
+        public DateTime Evening {
+            get => evening;
+            set {
+                if (evening == value.Date) { return; }
+                evening = value.Date;
+                RaisePropertyChanged();
+                if (activated) { _ = ComputeAsync(); }
+            }
+        }
+
+        public IReadOnlyList<SortChoice> SortChoices { get; } = new[] {
+            new SortChoice(AltitudeSort.WindowStart, "Window start"), new SortChoice(AltitudeSort.Transit, "Transit time"),
+            new SortChoice(AltitudeSort.WindowLength, "Window length"), new SortChoice(AltitudeSort.Name, "Name"),
+        };
+
+        private SortChoice sort;
+        public SortChoice Sort {
+            get => sort ??= SortChoices[0];
+            set { if (value == null || value == sort) { return; } sort = value; RaisePropertyChanged(); Arrange(); }
+        }
+
+        private bool showInactive = true;
+        /// <summary>Targets Target Scheduler won't image: disabled, or in a project that isn't active. Dimmed and dashed.</summary>
+        public bool ShowInactive { get => showInactive; set { if (showInactive == value) { return; } showInactive = value; RaisePropertyChanged(); Arrange(); } }
+
+        private bool showMoon = true;
+        public bool ShowMoon { get => showMoon; set { if (showMoon == value) { return; } showMoon = value; RaisePropertyChanged(); } }
+
+        public RelayCommand TonightCommand { get; }
+        public RelayCommand PreviousCommand { get; }
+        public RelayCommand NextCommand { get; }
+        public AsyncRelayCommand RefreshCommand { get; }
+        public RelayCommand ClearPinsCommand { get; }
+
+        #endregion
+
+        #region Outputs
+
+        private AltitudeSky sky;
+        public AltitudeSky Sky { get => sky; private set { sky = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(HasSky)); RaisePropertyChanged(nameof(NightText)); RaisePropertyChanged(nameof(Moon)); RaisePropertyChanged(nameof(RulesNote)); } }
+        public bool HasSky => sky != null;
+        public MoonNight Moon => sky?.Moon;
+
+        private string profileName;
+
+        /// <summary>"Home · Fri 25 Dec 2026 · dark 18:40 – 05:52".</summary>
+        public string NightText {
+            get {
+                if (sky == null) { return null; }
+                string head = $"{profileName} · {sky.Evening:ddd d MMM yyyy}";
+                return sky.Twilight.Astronomical is { } dark ? $"{head} · dark {dark.Dusk:HH:mm} – {dark.Dawn:HH:mm}" : $"{head} · no astronomical darkness";
+            }
+        }
+
+        private IReadOnlyList<AltitudeRow> rows = Array.Empty<AltitudeRow>();
+        /// <summary>The targets shown, numbered in the chosen order.</summary>
+        public IReadOnlyList<AltitudeRow> Rows { get => rows; private set { rows = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(Summary)); } }
+
+        /// <summary>"18 targets · 11 with a window · 4 inactive".</summary>
+        public string Summary {
+            get {
+                if (sky == null) { return null; }
+                int inactive = sky.Targets.Count(t => !t.Target.IsActive);
+                int windows = rows.Count(r => r.Night.HasWindow);
+                string hidden = !showInactive && inactive > 0 ? $" · {inactive} inactive hidden" : inactive > 0 ? $" · {inactive} inactive" : "";
+                return $"{rows.Count} target{(rows.Count == 1 ? "" : "s")} · {windows} with an imaging window{hidden}";
+            }
+        }
+
+        private AltitudeRow hovered;
+        /// <summary>The row under the pointer, in the list or the strip.</summary>
+        public AltitudeRow Hovered { get => hovered; set { if (hovered == value) { return; } hovered = value; RaisePropertyChanged(); RaiseSpotlight(); } }
+
+        /// <summary>How many targets can be pinned to the chart at once; pinning one more lets the oldest go.</summary>
+        public const int MaxPins = 6;
+
+        /// <summary>The pinned targets, oldest first, each with its colour slot. Kept by name, so they survive another night or order.</summary>
+        private readonly List<(string Name, string Project, int Slot)> pins = new();
+
+        /// <summary>The pinned targets that are in the list, in the order they were pinned.</summary>
+        public IReadOnlyList<AltitudeRow> Pinned => pins.Select(p => rows.FirstOrDefault(r => Is(r.Target, p))).Where(r => r != null).ToList();
+        public bool HasPins => pins.Count > 0;
+
+        /// <summary>The target described beside the chart: the hovered one, else the last one pinned.</summary>
+        public AltitudeRow Spotlight => hovered ?? Pinned.LastOrDefault();
+        public bool HasSpotlight => Spotlight != null;
+
+        private void RaiseSpotlight() {
+            RaisePropertyChanged(nameof(Spotlight));
+            RaisePropertyChanged(nameof(HasSpotlight));
+        }
+
+        /// <summary>Pins a target to the chart, or unpins it if it is pinned already.</summary>
+        public void Toggle(AltitudeRow row) {
+            if (row == null) { return; }
+            int i = pins.FindIndex(p => Is(row.Target, p));
+            if (i >= 0) {
+                pins.RemoveAt(i);
+                // Unpinning closes the filters too, as pinning opened them.
+                if (expanded.Remove((row.Target.Name, row.Target.Project))) { ApplyExpanded(); }
+            } else {
+                if (pins.Count >= MaxPins) { pins.RemoveAt(0); }
+                int slot = Enumerable.Range(0, MaxPins).First(s => pins.All(p => p.Slot != s));
+                pins.Add((row.Target.Name, row.Target.Project, slot));
+                // A pinned target shows its filters, until collapsed.
+                if (row.HasFilters && expanded.Add((row.Target.Name, row.Target.Project))) { ApplyExpanded(); }
+            }
+            ApplyPins();
+        }
+
+        public void ClearPins() {
+            pins.Clear();
+            ApplyPins();
+        }
+
+        private static bool Is(SkyTarget t, (string Name, string Project, int Slot) pin) => t.Name == pin.Name && t.Project == pin.Project;
+
+        /// <summary>Expanded targets, by name, so they stay expanded through another night or order.</summary>
+        private readonly HashSet<(string, string)> expanded = new();
+
+        private IReadOnlyList<object> lines = Array.Empty<object>();
+        /// <summary>The list and the strip, row by row: each target, then its filters while it is expanded.</summary>
+        public IReadOnlyList<object> Lines { get => lines; private set { lines = value; RaisePropertyChanged(); } }
+
+        /// <summary>Shows or hides a target's filters.</summary>
+        public void ToggleExpanded(AltitudeRow row) {
+            if (row == null || !row.HasFilters) { return; }
+            var key = (row.Target.Name, row.Target.Project);
+            if (!expanded.Remove(key)) { expanded.Add(key); }
+            ApplyExpanded();
+        }
+
+        private void ApplyExpanded() {
+            var list = new List<object>();
+            foreach (var r in rows) {
+                r.IsExpanded = r.HasFilters && expanded.Contains((r.Target.Name, r.Target.Project));
+                list.Add(r);
+                if (r.IsExpanded) { list.AddRange(r.Filters); }
+            }
+            Lines = list;
+        }
+
+        private void ApplyPins() {
+            foreach (var r in rows) { r.Pin = pins.FirstOrDefault(p => Is(r.Target, p)) is { Name: not null } p ? p.Slot : -1; }
+            RaisePropertyChanged(nameof(Pinned));
+            RaisePropertyChanged(nameof(HasPins));
+            RaiseSpotlight();
+        }
+
+        private string progress;
+        /// <summary>What is still being worked out, such as moon avoidance.</summary>
+        public string Progress { get => progress; private set { progress = value; RaisePropertyChanged(); } }
+
+        /// <summary>Whose rules decided the filters' windows.</summary>
+        public string RulesNote => sky == null ? null
+            : sky.RulesSource == null ? "Target Scheduler's own darkness and moon avoidance rules couldn't be used (NINA's log says why), so moon avoidance isn't shown and darkness comes from the sun's altitude."
+            : sky.HasMoonAvoidance || !sky.Targets.Any(t => t.Target.Filters.Any(f => f.MoonAvoidance))
+                ? $"Darkness and moon avoidance per filter: {sky.RulesSource}'s own rules."
+                : $"Darkness per filter: {sky.RulesSource}'s own rules. Moon avoidance comes next.";
+
+        private bool isBusy;
+        public bool IsBusy { get => isBusy; private set { isBusy = value; RaisePropertyChanged(); } }
+
+        private string error;
+        public string Error { get => error; private set { error = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(HasError)); } }
+        public bool HasError => !string.IsNullOrEmpty(error);
+
+        public string Caveat =>
+            "Green is when Target Scheduler could image the target: within its project's altitude limits, above the custom horizon (plus its offset) " +
+            "if the project uses it, inside the meridian window if one is set, dark enough and clear of the moon for at least one of its exposure " +
+            "templates, and for at least the project's minimum time. + opens a target's filters, each with its own window. Humidity and completed " +
+            "exposure plans aren't drawn, so TS may still pass a target over. " +
+            "Dashed: targets TS won't image (disabled, or in a project that isn't active).";
+
+        #endregion
+
+        /// <summary>The tab was shown. The first time, works out tonight.</summary>
+        public void Activate() {
+            if (activated) { return; }
+            activated = true;
+            _ = ComputeAsync();
+        }
+
+        internal void OnProfileChanged() {
+            if (activated) { _ = ComputeAsync(); }
+        }
+
+        /// <summary>
+        /// Works out the night in two passes when Target Scheduler's rules are there: first without moon avoidance (quick), shown
+        /// at once, then with it, which asks TS about the moon and takes a few seconds.
+        /// </summary>
+        internal async Task ComputeAsync() {
+            int mine = ++generation;
+            var date = Evening;
+            IsBusy = true;
+            Progress = null;
+            try {
+                var (source, night, moon, rules) = await Task.Run(() => {
+                    var src = load();
+                    var tw = twilightCalculator.NightOf(date.AddHours(12), src.Site, TwilightKind.Civil);
+                    var (from, to) = AltitudeSkyCalculator.Range(date, tw);
+                    MoonNight m = null;
+                    try { m = moonCalculator?.Night(from, to, src.Site); } catch (Exception ex) { Logger.Warning($"{Prefix} no moon: {ex.Message}"); }
+                    return (src, tw, m, filterRules?.Invoke(src.Site));
+                });
+                if (mine != generation) { return; }
+                AltitudeSky Run(IFilterRules r) => AltitudeSkyCalculator.Compute(date, source.Targets, source.Site, night, moon, source.Horizon, moonPosition,
+                                                                               t => sunAltitude(t, source.Site), siderealTime, r);
+                bool moonLater = rules != null && source.Targets.Any(t => t.Filters.Any(f => f.MoonAvoidance));
+                var first = await Task.Run(() => Run(moonLater ? new WithoutMoon(rules) : rules));
+                if (mine != generation) { return; }
+                profileName = source.ProfileName;
+                Error = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : null;
+                Sky = first;
+                Arrange();
+                if (!moonLater) { return; }
+
+                Progress = $"Checking moon avoidance with {rules.Source}…";
+                var full = await Task.Run(() => Run(rules));
+                if (mine != generation) { return; }
+                Sky = full;
+                Arrange();
+            } catch (Exception ex) {
+                if (mine != generation) { return; }
+                Logger.Error($"{Prefix} could not work out {date:yyyy-MM-dd}: {ex}");
+                Error = $"The altitudes could not be worked out: {ex.Message}";
+            } finally {
+                if (mine == generation) { IsBusy = false; Progress = null; }
+            }
+        }
+
+        /// <summary>Numbers and orders the rows again; pinned targets stay pinned.</summary>
+        private void Arrange() {
+            if (sky == null) { return; }
+            hovered = null;
+            Rows = AltitudeRow.Build(sky.Targets, Sort.Sort, showInactive);
+            RaisePropertyChanged(nameof(Hovered));
+            ApplyExpanded();
+            ApplyPins();
+        }
+
+        public void Dispose() => unhook?.Invoke();
+    }
+}

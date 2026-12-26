@@ -11,6 +11,24 @@ namespace Nina.Plugin.TargetStatus.Data {
     /// <summary>As stored by TS; the epoch code is NINA's <c>Epoch</c>. The altitude limits are the project's (maximum 0: none).</summary>
     public sealed record TsCoordinates(double RaHours, double DecDegrees, int EpochCode, double MinAltitude, double MaxAltitude);
 
+    /// <summary>
+    /// A target as stored by TS, with what its project and exposure templates say about when it may be imaged. The epoch code
+    /// is NINA's <c>Epoch</c>; a maximum altitude, meridian window or minimum time of 0 means none. Project state: 0 draft,
+    /// 1 active, 2 inactive, 3 closed. <see cref="TwilightLevel"/> is the most permissive of the target's enabled exposure
+    /// plans (0 nighttime … 3 civil), null when it has none.
+    /// </summary>
+    public sealed record TsSkyTarget(string Name, string ProjectName, bool TargetActive, int ProjectState, double RaHours, double DecDegrees, int EpochCode,
+                                     double MinAltitude, double MaxAltitude, bool UseCustomHorizon, double HorizonOffset, double MeridianWindowMinutes,
+                                     double MinimumMinutes, int? TwilightLevel) {
+        /// <summary>One entry per exposure template its enabled exposure plans use, in plan order.</summary>
+        public IReadOnlyList<TsFilterPlan> Filters { get; init; } = Array.Empty<TsFilterPlan>();
+    }
+
+    /// <summary>An exposure template's rules for when its filter may be used: twilight level (0 nighttime … 3 civil) and moon avoidance.</summary>
+    public sealed record TsFilterPlan(string FilterName, string TemplateName, int TwilightLevel, int MinutesOffset, bool MoonAvoidanceEnabled,
+                                      double MoonAvoidanceSeparation, int MoonAvoidanceWidth, double MoonRelaxScale, double MoonRelaxMaxAltitude,
+                                      double MoonRelaxMinAltitude, bool MoonDownEnabled);
+
     public sealed class TsDatabaseException : Exception {
         public TsDatabaseException(string message, Exception inner = null) : base(message, inner) { }
     }
@@ -122,6 +140,74 @@ WHERE t.Id = @id";
             } catch (Exception ex) {
                 throw new TsDatabaseException($"Could not read Target Scheduler's target coordinates: {ex.Message}", ex);
             }
+        }
+
+        /// <summary>Every target of one NINA profile that has coordinates, active or not, with its project's imaging rules.</summary>
+        public List<TsSkyTarget> LoadSkyTargets(string profileId) {
+            if (!File.Exists(path)) { throw new TsDatabaseException($"Target Scheduler database not found: {path}"); }
+            var list = new List<TsSkyTarget>();
+            try {
+                using var conn = Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT t.Id, t.name, p.name, IFNULL(t.active, 0), IFNULL(p.state, 0), t.ra, t.dec, IFNULL(t.epochcode, 2),
+       IFNULL(p.minimumaltitude, 0), IFNULL(p.maximumAltitude, 0), IFNULL(p.usecustomhorizon, 0), IFNULL(p.horizonoffset, 0),
+       IFNULL(p.meridianwindow, 0), IFNULL(p.minimumtime, 0),
+       (SELECT MAX(et.twilightlevel) FROM exposureplan ep JOIN exposuretemplate et ON et.Id = ep.exposureTemplateId
+        WHERE ep.targetid = t.Id AND IFNULL(ep.enabled, 1) = 1)
+FROM target t
+JOIN project p ON p.Id = t.projectid
+WHERE lower(p.profileId) = lower(@profileId)
+  AND t.ra IS NOT NULL AND t.dec IS NOT NULL
+ORDER BY p.name, t.name";
+                cmd.Parameters.AddWithValue("@profileId", profileId);
+                using var r = cmd.ExecuteReader();
+                double D(int i) => Convert.ToDouble(r.GetValue(i + 1));
+                var ids = new List<long>();
+                while (r.Read()) {
+                    ids.Add(Convert.ToInt64(r.GetValue(0)));
+                    list.Add(new TsSkyTarget(Convert.ToString(r.GetValue(1)), Convert.ToString(r.GetValue(2)), Convert.ToInt64(r.GetValue(3)) != 0,
+                        Convert.ToInt32(r.GetValue(4)), D(4), D(5), Convert.ToInt32(r.GetValue(7)), D(7), D(8), Convert.ToInt64(r.GetValue(10)) != 0, D(10), D(11), D(12),
+                        r.IsDBNull(14) ? null : Convert.ToInt32(r.GetValue(14))));
+                }
+                r.Close();
+                var filters = LoadFilterPlans(conn, profileId);
+                for (int i = 0; i < list.Count; i++) {
+                    if (filters.TryGetValue(ids[i], out var plans)) { list[i] = list[i] with { Filters = plans }; }
+                }
+                return list;
+            } catch (Exception ex) {
+                throw new TsDatabaseException($"Could not read Target Scheduler's targets: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>Target id → the exposure templates of its enabled exposure plans, each once, in plan order.</summary>
+        private static Dictionary<long, List<TsFilterPlan>> LoadFilterPlans(SQLiteConnection conn, string profileId) {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+SELECT ep.targetid, et.Id, et.filtername, et.name, IFNULL(et.twilightlevel, 0), IFNULL(et.minutesOffset, 0),
+       IFNULL(et.moonavoidanceenabled, 0), IFNULL(et.moonavoidanceseparation, 0), IFNULL(et.moonavoidancewidth, 0),
+       IFNULL(et.moonrelaxscale, 0), IFNULL(et.moonrelaxmaxaltitude, 0), IFNULL(et.moonrelaxminaltitude, 0), IFNULL(et.moondownenabled, 0)
+FROM exposureplan ep
+JOIN exposuretemplate et ON et.Id = ep.exposureTemplateId
+JOIN target t ON t.Id = ep.targetid
+JOIN project p ON p.Id = t.projectid
+WHERE lower(p.profileId) = lower(@profileId)
+  AND IFNULL(ep.enabled, 1) = 1
+ORDER BY ep.targetid, ep.Id";
+            cmd.Parameters.AddWithValue("@profileId", profileId);
+            var map = new Dictionary<long, List<TsFilterPlan>>();
+            var seen = new HashSet<(long, long)>();
+            using var r = cmd.ExecuteReader();
+            double D(int i) => Convert.ToDouble(r.GetValue(i));
+            while (r.Read()) {
+                long target = Convert.ToInt64(r.GetValue(0));
+                if (!seen.Add((target, Convert.ToInt64(r.GetValue(1))))) { continue; } // the same template in two plans
+                if (!map.TryGetValue(target, out var plans)) { map[target] = plans = new List<TsFilterPlan>(); }
+                plans.Add(new TsFilterPlan(Convert.ToString(r.GetValue(2)), Convert.ToString(r.GetValue(3)), Convert.ToInt32(r.GetValue(4)), Convert.ToInt32(r.GetValue(5)),
+                    Convert.ToInt64(r.GetValue(6)) != 0, D(7), Convert.ToInt32(r.GetValue(8)), D(9), D(10), D(11), Convert.ToInt64(r.GetValue(12)) != 0));
+            }
+            return map;
         }
 
         /// <summary>

@@ -8,6 +8,7 @@ TS's event containers, the steps it has run and the plan running now, with a spi
 everything that has finished.
 
 The **Night Plan** on its page (Plugins → Target Status → **Target Preview** tab) shows TS's plan for any night as a Gantt chart, so gaps are easy to spot.
+Next to it, **Target Altitudes** charts every TS target's altitude on a chosen night, active or not, with each one's imaging window in green.
 
 A second Imaging-tab panel, **Target Altitude**, charts tonight's altitude of the current target.
 
@@ -205,7 +206,7 @@ twilight shading and the orange "now" line.
 
 ### Settings: Plugins → Target Status → Session Timeline
 
-The plugin's Options page has two tabs: **Night Plan** and **Session Timeline**. The second has a section per part of
+The plugin's Options page has three tabs: **Night Plan**, **Target Altitudes** and **Session Timeline**. The last has a section per part of
 the panel's chart, saved per NINA profile. The panel's **Plan**, **HFR**, **RH** and moon buttons change the same
 settings, so what is hidden stays hidden the next time NINA starts.
 
@@ -300,6 +301,58 @@ Every night starts at its own dusk. A start time you type or set with **Now** is
 The code is in [NightPlanning](TargetStatus/NightPlanning). Dusk, dawn, the moon and the altitudes come from NINA's `AstroUtil`; the chart uses
 the OxyPlot that ships with NINA.
 
+## Target Altitudes
+
+Plugins → Target Status → **Target Altitudes** tab. Every target of the active profile in TS's database, whatever the state of
+the target or its project, over one night: pick the evening (◀ ▶ step a night, **Tonight** returns). Eighteen curves on one chart
+would be a tangle, so the tab draws them to stay readable:
+
+- **One altitude chart, quiet by default.** Every target is a faint hairline, for context only: no colours, no labels. The moon is
+  a faint dashed curve (the **Moon** button hides it), and daylight and each twilight are shaded as in the Target Altitude panel.
+- **Pin to compare.** Click a target in the list, the strip or the chart to pin it: it is drawn in its own colour, with a thick
+  stroke over its imaging windows, green shading below them and its name at its peak. Pin up to six (a seventh lets the oldest
+  go); click again to unpin, or **Clear pins**. A coloured dot in the list marks each pinned target, and its row in the strip is
+  tinted. Pins are kept by name, so they stay through another night, another order or hiding inactive targets.
+- **Hover** shows a target the same way without pinning it. The card beside the chart describes the hovered target, or the last
+  one pinned: its window(s), transit time and altitude, the moon's smallest distance while it can be imaged, and the project
+  rules behind the window.
+- **Window strip.** Under the chart, one row per target on the same time axis: a thin line while it is above the horizon, a green
+  bar per imaging window, a tick at transit. At the right, the first window's start and the last's end, and the total length.
+  **Order** sorts by window start (default), transit, window length or name; the numbers follow.
+- **Filters.** **+** beside a target opens a sub-row per exposure template of its enabled exposure plans, under the target in the list
+  and the strip: a bar in the filter's colour (as on the Night Plan tab) for each window that filter has, after its own darkness
+  and moon avoidance, with its times at the right. **−** closes them. Pinning a target opens its filters and unpinning closes them. The target's green window
+  is when at least one filter can be used. Hover a filter row for its rules and what holds it back most ("the moon", "too
+  bright"); hover the chart for each filter's state at that moment. The card lists every filter's window.
+- **Inactive targets** (disabled, or in a draft, inactive or closed project) are dimmed, italic and dashed. **Inactive targets** hides them.
+
+**The imaging window** is when all of these hold, each read from TS's database (read-only):
+
+- altitude between the project's minimum and maximum altitude;
+- above the profile's custom horizon plus the project's horizon offset, if the project uses the custom horizon (the minimum altitude still applies when it is higher);
+- within the project's meridian window, if set;
+- for at least one of its exposure templates: dark enough for the template's twilight level (and minutes offset), and not
+  rejected by the template's moon avoidance;
+- for at least the project's minimum time. Shorter windows show as an outline only.
+
+**Darkness and moon avoidance come from Target Scheduler itself.** Rather than copying TS's formulas, the tab calls TS's own
+code in the running NINA, by reflection, so a TS update that changes them is followed without a plugin update:
+
+- darkness: `Astrometry.TwilightCircumstances.AdjustTwilightCircumstances` and `CheckTwilightWithOffset`;
+- moon avoidance: `Planning.MoonAvoidanceExpert.Evaluate` (TS 5.10 and later, for NINA 3.3), or `IsRejected` (TS 5.9, for
+  NINA 3.2), with the template's separation, width, relaxation and moon-down settings (TS's own rules, including the
+  Lorentzian avoidance curve). `Evaluate` also gives the separation that was needed, shown as "moon 32° away, needs 60°";
+  with TS 5.9 the reason reads "moon avoidance (32° away)".
+
+TS works the moon out afresh on every call, which is slow, so the tab first draws the night without moon avoidance, then
+adds it ("Checking moon avoidance…" below the strip). The moon is asked once an hour per target and template, and where the
+verdict changes the moment is found by bisection, to 5 minutes. A note below the strip says which rules were used. If TS isn't
+loaded, or one of these members changes, NINA's log says so (lines starting "TargetStatus: Altitudes:") and the tab falls back to the sun's altitude for darkness
+(sun below −18° for full darkness, −12° astronomical, −6° nautical, sunset for civil) and leaves moon avoidance out.
+
+Humidity limits and finished exposure plans aren't drawn, so TS can still pass over a green target. Positions are worked out
+every 5 minutes, so window edges are good to about 2½ minutes. The code is in [Altitudes](TargetStatus/Altitudes).
+
 ## Panel template
 
 NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view model full type name>_Dockable`
@@ -310,6 +363,10 @@ NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view mod
 
 - Planner change: if multi-night plans fall back to the API, NINA's log says why. The TS members used are all in
   [TsPlannerRange.cs](TargetStatus/NightPlanning/TsPlannerRange.cs).
+- Darkness or moon avoidance change: the Target Altitudes tab calls TS's own code, so a changed formula is followed as is. If
+  a member it calls is renamed, NINA's log says so and the tab falls back to the sun; the members are all in
+  [TsFilterRules.cs](TargetStatus/Altitudes/TsFilterRules.cs). To check another TS build without NINA, list its DLL(s) in
+  `TARGETSCHEDULER_DLLS` (separated by `;`) and run `TsFilterRulesTests`.
 - Schema change: update the SQL in [TsDatabase.cs](TargetStatus/Data/TsDatabase.cs).
 - Container change (property names `SchedulerProgress`, `ProgressItemList`, the `…Container` event containers): update
   `TargetSchedulerAdapter` in [SequenceTreeBuilder.cs](TargetStatus/Sequence/SequenceTreeBuilder.cs).
@@ -329,7 +386,8 @@ dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3
 ```
 
 `dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
-on sample nights: one with gaps, one fully booked and one with the API off.
+on sample nights: one with gaps, one fully booked and one with the API off. `--tab 1` opens the Target Altitudes tab on sample
+targets, `--pin 2,5` pins those targets, and `--png file.png` saves a picture of the page and exits.
 
 `dotnet run --project tools -c Release -- --session` opens the **Session Timeline simulator** (also from the main preview
 window: Preview controls → *Open the Session Timeline simulator…*). It is the plugin's real panel fed by a simulated night,

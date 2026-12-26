@@ -584,7 +584,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
 
         /// <summary>NINA finds the plugin page by "&lt;plugin name&gt;_Options".</summary>
         [Fact]
-        public void OptionsPage_IsTheNightPlan_AndTheSessionTimelinesSettings() {
+        public void OptionsPage_IsTheNightPlan_TheTargetAltitudes_AndTheSessionTimelinesSettings() {
             Exception failure = null;
             System.Collections.Generic.List<(string Header, object Content)> tabs = null;
             object settingsPage = null;
@@ -600,8 +600,9 @@ namespace Nina.Plugin.TargetStatus.Tests {
             thread.Start();
             thread.Join();
             Assert.Null(failure);
-            Assert.Equal(new[] { "Night Plan", "Session Timeline" }, tabs.Select(t => t.Header));
+            Assert.Equal(new[] { "Night Plan", "Target Altitudes", "Session Timeline" }, tabs.Select(t => t.Header));
             Assert.IsType<NightPlanView>(tabs[0].Content);
+            Assert.IsType<Altitudes.AltitudeSkyView>(tabs[1].Content);
             Assert.NotNull(settingsPage);
         }
     }
