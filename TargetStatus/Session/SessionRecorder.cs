@@ -47,7 +47,8 @@ namespace Nina.Plugin.TargetStatus.Session {
         private readonly DispatcherTimer sampler;
         private readonly object saveGate = new();
 
-        private SequenceMonitor forecastSource;
+        private PlanMonitor forecastSource;
+        private IReadOnlyList<ForecastEntry> takenPlan;
         private DateTime lastSave = DateTime.MinValue;
         private bool dirty;
 
@@ -57,10 +58,16 @@ namespace Nina.Plugin.TargetStatus.Session {
         private string tsWaitFor;
         private string lastImageTarget;
 
+        /// <summary>A light frame was being taken and hasn't been saved yet (UI thread).</summary>
+        private bool frameUnsaved;
+
         public static SessionRecorder Instance { get; private set; }
 
         /// <summary>Tonight's record. UI thread only.</summary>
         public SessionLog Log { get; private set; }
+
+        /// <summary>Why Target Scheduler's plan is missing or out of date; null when it isn't. UI thread only.</summary>
+        public string PlanMessage { get; private set; }
 
         /// <summary>Something the chart shows changed shape: a new activity, frame, unsafe period or plan. UI thread.</summary>
         public event EventHandler Changed;
@@ -140,7 +147,7 @@ namespace Nina.Plugin.TargetStatus.Session {
 
         #region Sampling the sequence
 
-        private void Sample() {
+        internal void Sample() {
             try {
                 var now = DateTime.Now;
                 bool changed = Rollover(now);
@@ -151,6 +158,12 @@ namespace Nina.Plugin.TargetStatus.Session {
                 var sample = running
                     ? ActivityClassifier.Pick(RunningEntities().Select(Describe), new ActivitySample(ActivityKind.Other, "Sequence running"))
                     : new ActivitySample(ActivityKind.Stopped, "Sequence not running");
+                if (sample.Kind == ActivityKind.Exposing) {
+                    frameUnsaved = true;
+                } else if (frameUnsaved && sample.Label == ActivityClassifier.Planning) {
+                    // After each frame Target Scheduler does nothing until NINA has measured and saved it.
+                    sample = new ActivitySample(ActivityKind.Saving, ActivityClassifier.SavingFrame);
+                }
                 changed |= Log.Record(now, sample);
                 changed |= Log.RecordSafety(now, SafetyState());
                 if (Log.Site == null && Log.HasContent) { Log.Site = ProfileSite.Of(profileService?.ActiveProfile); }
@@ -164,23 +177,30 @@ namespace Nina.Plugin.TargetStatus.Session {
 
         /// <summary>
         /// The items running now, deepest first: NINA's own list of running items, plus every running instruction and trigger
-        /// under the running containers (NINA's list leaves out triggers, which is where autofocus, flips and dithers run).
+        /// under the running containers. NINA's list leaves out triggers, which is where autofocus, flips and re-centering run, and it
+        /// is empty while only a trigger runs, so the sequence is then found through its targets.
         /// </summary>
         private List<ISequenceEntity> RunningEntities() {
             var found = new List<ISequenceEntity>();
             IReadOnlyCollection<ISequenceItem> items = null;
             try { items = sequenceMediator.GetAdvancedSequencerCurrentRunningItems(); } catch { }
-            if (items == null) { return found; }
-
             var roots = new HashSet<ISequenceContainer>(ReferenceEqualityComparer.Instance);
-            foreach (var item in items.Where(i => i != null)) {
+            foreach (var item in (items ?? Array.Empty<ISequenceItem>()).Where(i => i != null)) {
                 if (item is not ISequenceContainer) { found.Add(item); }
-                ISequenceContainer top = item as ISequenceContainer ?? item.Parent;
-                for (int guard = 0; top?.Parent != null && guard < 64; guard++) { top = top.Parent; }
-                if (top != null) { roots.Add(top); }
+                AddRoot(item as ISequenceContainer ?? item.Parent);
+            }
+            if (roots.Count == 0) {
+                IList<IDeepSkyObjectContainer> targets = null;
+                try { targets = sequenceMediator.GetAllTargetsInAdvancedSequence(); } catch { }
+                foreach (var target in Snapshot(targets)) { AddRoot(target); }
             }
             foreach (var root in roots) { Walk(root, found, 0); }
             return found.Distinct(ReferenceEqualityComparer.Instance).Cast<ISequenceEntity>().ToList();
+
+            void AddRoot(ISequenceContainer top) {
+                for (int guard = 0; top?.Parent != null && guard < 64; guard++) { top = top.Parent; }
+                if (top != null) { roots.Add(top); }
+            }
         }
 
         /// <summary>Adds the running leaves under a container; true if anything under it runs.</summary>
@@ -226,6 +246,8 @@ namespace Nina.Plugin.TargetStatus.Session {
             if (kind == ActivityKind.Waiting && tsWaitUntil is DateTime until && until > DateTime.Now) {
                 return new ActivitySample(kind, $"Target Scheduler waiting{(string.IsNullOrEmpty(tsWaitFor) ? "" : $" for {tsWaitFor}")} until {until:HH:mm}");
             }
+            // A trigger's own name says why it runs: "Autofocus (AF After Filter Change)".
+            if (entity is ISequenceTrigger && !string.IsNullOrWhiteSpace(entity.Name) && entity.Name.Trim() != label) { label = $"{label} ({entity.Name.Trim()})"; }
             return new ActivitySample(kind, label);
         }
 
@@ -279,6 +301,7 @@ namespace Nina.Plugin.TargetStatus.Session {
                     Rollover(DateTime.Now);
                     if (tsTarget != null && string.Equals(tsTarget.TargetName, record.Target, StringComparison.Ordinal)) { record.Project = tsTarget.ProjectName; }
                     lastImageTarget = record.Target ?? lastImageTarget;
+                    frameUnsaved = false;
                     Log.AddExposure(record);
                     dirty = true;
                     RaiseChanged();
@@ -337,23 +360,28 @@ namespace Nina.Plugin.TargetStatus.Session {
             }
         });
 
-        /// <summary>Follows Target Scheduler's plan once the sequence monitor exists (NINA builds the plugin's parts in no fixed order).</summary>
+        /// <summary>Follows Target Scheduler's plan once the plan monitor exists, and lets it look for the sequencer, which NINA makes ready after its plugins.</summary>
         private void HookForecast() {
-            if (forecastSource != null || SequenceMonitor.Instance is not { } monitor) { return; }
-            forecastSource = monitor;
-            monitor.ForecastChanged += OnForecastChanged;
-            OnForecastChanged(monitor, EventArgs.Empty);
+            if (forecastSource == null && PlanMonitor.Instance is { } monitor) {
+                forecastSource = monitor;
+                monitor.ForecastChanged += OnForecastChanged;
+                OnForecastChanged(monitor, EventArgs.Empty);
+            }
+            forecastSource?.Poll();
         }
 
         private void OnForecastChanged(object sender, EventArgs e) {
             try {
-                if (forecastSource?.Forecast is not { Entries.Count: > 0 } forecast) { return; }
+                if (forecastSource?.Forecast is not { } forecast) { return; }
+                bool changed = PlanMessage != forecast.Message;
+                PlanMessage = forecast.Message;
                 // TS previews from "now"; in the daytime that is the coming night, which belongs to the next record.
-                var visits = SessionLayout.FromForecast(forecast.Entries).Where(v => SessionLog.NightOf(v.Start) == Log.Night).ToList();
-                if (Log.SetPlan(visits, DateTime.Now)) {
-                    dirty = true;
-                    RaiseChanged();
+                if (!ReferenceEquals(takenPlan, forecast.Entries)) {
+                    takenPlan = forecast.Entries;
+                    var visits = SessionLayout.FromForecast(forecast.Entries).Where(v => SessionLog.NightOf(v.Start) == Log.Night).ToList();
+                    if (Log.SetPlan(visits, DateTime.Now)) { dirty = changed = true; }
                 }
+                if (changed) { RaiseChanged(); }
             } catch (Exception ex) {
                 Logger.Warning($"{Prefix} could not take Target Scheduler's plan: {ex.Message}");
             }
@@ -367,6 +395,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             if (night == Log.Night) { return false; }
             Save();
             Log = LoadOrNew(night);
+            takenPlan = null; // take the plan again, for the new night
             OnForecastChanged(this, EventArgs.Empty);
             RaiseChanged();
             return true;

@@ -21,7 +21,7 @@ namespace Nina.Plugin.TargetStatus {
         /// <summary>Must match the [assembly: Guid] in Properties/AssemblyInfo.cs.</summary>
         public const string PluginGuid = "6f4c1d2e-8a3b-4c5d-9e7f-2b1a0c3d4e5f";
 
-        private readonly SequenceMonitor sequenceMonitor;
+        private readonly PlanMonitor planMonitor;
         private readonly SessionRecorder sessionRecorder;
         private readonly LiveStackListener liveStackListener;
         private readonly ConditionsMonitor conditionsMonitor;
@@ -30,12 +30,11 @@ namespace Nina.Plugin.TargetStatus {
         public TargetStatusPlugin(IProfileService profileService, ISequenceMediator sequenceMediator, IMessageBroker messageBroker, IImageSaveMediator imageSaveMediator,
                                   ISafetyMonitorMediator safetyMonitorMediator, IFilterWheelMediator filterWheelMediator,
                                   IImagingMediator imagingMediator, ISwitchMediator switchMediator, IWeatherDataMediator weatherDataMediator) {
-            var settings = TargetStatusSettings.ForNina(profileService);
             try {
-                // Fills the Target Scheduler container's block in NINA's Sequence panel.
-                sequenceMonitor = new SequenceMonitor(profileService, sequenceMediator, messageBroker, settings);
+                // Target Scheduler's plan of the night, for the Session Timeline.
+                planMonitor = new PlanMonitor(profileService, sequenceMediator, messageBroker);
             } catch (Exception ex) {
-                Logger.Error($"TargetStatus: could not start the Target Scheduler sequence monitor: {ex}");
+                Logger.Error($"TargetStatus: could not start following Target Scheduler's plan: {ex}");
             }
             try {
                 // Humidity for the Session Timeline: the power box (its ASCOM driver, or NINA's Switch device) and NINA's Weather device.
@@ -89,7 +88,7 @@ namespace Nina.Plugin.TargetStatus {
             Conditions?.Dispose();
             conditionsMonitor?.Dispose();
             liveStackListener?.Dispose();
-            sequenceMonitor?.Dispose();
+            planMonitor?.Dispose();
             NightPlan?.Dispose();
             Altitudes?.Dispose();
             return base.Teardown();

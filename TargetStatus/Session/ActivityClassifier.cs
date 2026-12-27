@@ -9,10 +9,14 @@ namespace Nina.Plugin.TargetStatus.Session {
     /// for plugins' (Target Scheduler's "PlanTakeExposure", "PlanSlew", ...) without referencing them. Pure, tested directly.
     /// </summary>
     public static class ActivityClassifier {
+        /// <summary>Target Scheduler's container is running, but none of its steps.</summary>
+        public const string Planning = "Target Scheduler planning";
+        public const string SavingFrame = "Measuring and saving the last frame\n(star detection, HFR; Target Scheduler waits for it)";
+
         /// <summary>When several items run at once (parallel containers, a trigger inside a running block), the one that matters most.</summary>
         private static readonly ActivityKind[] Priority = {
             ActivityKind.Unsafe, ActivityKind.MeridianFlip, ActivityKind.Focusing, ActivityKind.Centering, ActivityKind.Slewing, ActivityKind.Guiding,
-            ActivityKind.Dithering, ActivityKind.Calibration, ActivityKind.Camera, ActivityKind.Exposing, ActivityKind.Waiting, ActivityKind.Other, ActivityKind.Stopped,
+            ActivityKind.Dithering, ActivityKind.Calibration, ActivityKind.Camera, ActivityKind.Exposing, ActivityKind.Waiting, ActivityKind.Saving, ActivityKind.Other, ActivityKind.Stopped,
         };
 
         // In order: the first match wins. "AutofocusAfterExposures" is focusing, "DitherAfterExposures" dithering, "SlewDomeAzimuth" the dome.
@@ -45,7 +49,7 @@ namespace Nina.Plugin.TargetStatus.Session {
                     }
                 }
             }
-            if (typeName != null && typeName.Contains("TargetScheduler", StringComparison.OrdinalIgnoreCase)) { return (ActivityKind.Other, "Target Scheduler planning"); }
+            if (typeName != null && typeName.Contains("TargetScheduler", StringComparison.OrdinalIgnoreCase)) { return (ActivityKind.Other, Planning); }
             return (ActivityKind.Other, Nice(displayName, typeName));
         }
 
@@ -71,6 +75,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             ActivityKind.Dithering => "Dither",
             ActivityKind.Calibration => "Calibration",
             ActivityKind.Camera => "Camera",
+            ActivityKind.Saving => "Saving",
             ActivityKind.Waiting => "Waiting",
             ActivityKind.Unsafe => "Unsafe",
             ActivityKind.Stopped => "Sequence stopped",

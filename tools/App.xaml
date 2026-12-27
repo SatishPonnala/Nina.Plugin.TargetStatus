@@ -237,31 +237,6 @@
             </Setter>
         </Style>
 
-        <!-- Settings for the Target Scheduler container's block in NINA's Sequence panel (preview only: in NINA they are all on). -->
-        <DataTemplate x:Key="TargetStatus_SequenceSettingsEditor" DataType="{x:Type ts:TargetStatusSettings}">
-            <StackPanel>
-                <StackPanel.Resources>
-                    <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-                        <Setter Property="Margin" Value="0,2,16,2" />
-                        <Setter Property="MinWidth" Value="110" />
-                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
-                    </Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
-                    </Style>
-                </StackPanel.Resources>
-                <WrapPanel>
-                    <CheckBox Content="Conditions and triggers" IsChecked="{Binding SeqShowConditions}"
-                              ToolTip="Show each container's loop conditions and triggers as rows" />
-                    <CheckBox Content="Hide disabled items" IsChecked="{Binding SeqHideDisabled}" />
-                    <CheckBox Content="Collapse finished containers" IsChecked="{Binding SeqCollapseFinished}"
-                              ToolTip="Fold a container away when it finishes, to keep the night's list short" />
-                </WrapPanel>
-                <TextBlock Text="Display only: the plugin reads the sequence; folding a row never changes the Advanced Sequencer."
-                           FontSize="11" Opacity="0.6" Margin="0,8,0,0" TextWrapping="Wrap" />
-            </StackPanel>
-        </DataTemplate>
-
         <Style x:Key="SectionLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
             <Setter Property="Opacity" Value="0.6" />

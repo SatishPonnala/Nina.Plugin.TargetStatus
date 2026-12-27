@@ -118,5 +118,9 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             t.TotalMinutes < 1 ? $"{Math.Round(t.TotalSeconds):0}s"
             : t.TotalMinutes < 59.5 ? $"{Math.Round(t.TotalMinutes):0}m"
             : $"{(int)Math.Round(t.TotalMinutes) / 60}h {(int)Math.Round(t.TotalMinutes) % 60:00}m";
+
+        /// <summary>"300s", "0.5s".</summary>
+        public static string Exposure(double seconds) =>
+            seconds.ToString(seconds % 1 == 0 ? "0" : "0.##", System.Globalization.CultureInfo.CurrentCulture) + "s";
     }
 }

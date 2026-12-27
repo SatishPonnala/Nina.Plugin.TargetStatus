@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Nina.Plugin.TargetStatus.NightPlanning;
 
 namespace Nina.Plugin.TargetStatus.Sequence {
 
@@ -51,29 +52,26 @@ namespace Nina.Plugin.TargetStatus.Sequence {
     /// Immutable: a new fetch produces a new instance.
     /// </summary>
     public sealed class TsForecast {
-        public TsForecast(IReadOnlyList<ForecastEntry> entries, DateTime? fetchedAt, string message, object key = null) {
+        public TsForecast(IReadOnlyList<ForecastEntry> entries, DateTime? fetchedAt, string message) {
             Entries = entries ?? Array.Empty<ForecastEntry>();
             FetchedAt = fetchedAt;
             Message = message;
-            Key = key ?? new object();
         }
 
         public IReadOnlyList<ForecastEntry> Entries { get; }
         public DateTime? FetchedAt { get; }
         /// <summary>Why there is no (fresh) plan: API off, TS unreachable, fetching...</summary>
         public string Message { get; }
-        /// <summary>Stable identity of the "Tonight's plan" row across fetches (keeps its fold state).</summary>
-        public object Key { get; }
 
         public static TsForecast Empty(string message) => new(null, null, message);
 
-        public TsForecast WithMessage(string message) => new(Entries, FetchedAt, message, Key);
+        public TsForecast WithMessage(string message) => new(Entries, FetchedAt, message);
 
         /// <summary>Keep this forecast's entries that ended before the fresh preview starts, then the fresh preview.</summary>
         public TsForecast Merge(IReadOnlyList<ForecastEntry> fresh, DateTime fetchedAt) {
             var firstStart = fresh.Count > 0 ? fresh.Min(e => e.Start) : fetchedAt;
             var kept = Entries.Where(e => e.End <= firstStart && e.End <= fetchedAt);
-            return new TsForecast(kept.Concat(fresh.OrderBy(e => e.Start)).ToList(), fetchedAt, null, Key);
+            return new TsForecast(kept.Concat(fresh.OrderBy(e => e.Start)).ToList(), fetchedAt, null);
         }
 
         /// <summary>Parses the JSON from GET /ts/v0/profiles/{id}/preview (TS 5.9+). Unknown fields are ignored.</summary>
@@ -96,7 +94,7 @@ namespace Nina.Plugin.TargetStatus.Sequence {
                         string filter = Prop(p, "FilterName") is { ValueKind: JsonValueKind.String } f ? f.GetString() : "?";
                         int count = Prop(p, "Count") is { ValueKind: JsonValueKind.Number } c && c.TryGetInt32(out int ci) ? ci : 0;
                         double exp = Prop(p, "Exposure") is { ValueKind: JsonValueKind.Number } x && x.TryGetDouble(out double xd) ? xd : 0;
-                        parts.Add($"{filter} {count}×{EntityDetail.FormatExposure(exp)}");
+                        parts.Add($"{filter} {count}×{TimeText.Exposure(exp)}");
                         plan.Add(new PlannedExposure(filter, exp, count));
                     }
                 }
@@ -177,7 +175,7 @@ namespace Nina.Plugin.TargetStatus.Sequence {
                 var map = await FetchTargetProjectsAsync(http, port, profileId, token).ConfigureAwait(false);
                 return entries.Select(e => e.TargetId != null && map.TryGetValue(e.TargetId, out var p) ? e.WithProject(p) : e).ToList();
             } catch when (!token.IsCancellationRequested) {
-                return entries; // projects then come from TS's own log where the target has run
+                return entries; // shown without their projects
             }
         }
 

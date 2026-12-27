@@ -209,7 +209,7 @@ namespace Nina.Plugin.TargetStatus.Session {
                 var savedEnd = lights.Where(e => LaneOf(e.Project, e.Target) == lane && e.End <= now).Select(e => (DateTime?)e.End).Max();
                 var start = savedEnd is DateTime se && se > x.Start ? se : x.Start;
                 DateTime? expected = x.ExposureSeconds is double sec && sec > 0 ? start.AddSeconds(sec) : null;
-                string what = string.Join(" ", new[] { x.Filter, x.ExposureSeconds is double d ? EntityDetail.FormatExposure(d) : null }.Where(s => s != null));
+                string what = string.Join(" ", new[] { x.Filter, x.ExposureSeconds is double d ? TimeText.Exposure(d) : null }.Where(s => s != null));
                 current = new InProgress(lane, start, expected, x.Filter, WithNote(
                     $"{lane}\nExposing now{(what.Length > 0 ? $": {what}" : "")}\nSince {start:HH:mm:ss}" + (expected is DateTime end && end > now ? $" · {TimeText.Duration(end - now)} left" : ""), lane));
             }
@@ -229,7 +229,7 @@ namespace Nina.Plugin.TargetStatus.Session {
                 }
                 string lane = LaneOf(v.Project, v.Target);
                 foreach (var (s, e, filter) in Segments(v)) {
-                    string tip = WithNote($"Planned: {lane}\n{Range(v.Start, v.End)}\n" + string.Join("\n", v.Filters.Select(f => $"{f.Filter}: {f.Count} × {EntityDetail.FormatExposure(f.ExposureSeconds)}")), lane);
+                    string tip = WithNote($"Planned: {lane}\n{Range(v.Start, v.End)}\n" + string.Join("\n", v.Filters.Select(f => $"{f.Filter}: {f.Count} × {TimeText.Exposure(f.ExposureSeconds)}")), lane);
                     if (Clip((s, e), cut, DateTime.MaxValue) is { } ahead) { plan.Add(new PlanPiece(lane, ahead.Start, ahead.End, filter, tip)); }
                     if (live && Clip((s, e), DateTime.MinValue, now) is { } behind) { pastPlan.Add(new PlanPiece(lane, behind.Start, behind.End, filter, tip)); }
                     if (!live) { pastPlan.Add(new PlanPiece(lane, s, e, filter, tip)); }
@@ -252,7 +252,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             });
 
             var hfr = lights.Where(e => e.Hfr is > 0).Select(e => new HfrPoint(e.Start + (e.End - e.Start) / 2, e.Hfr.Value, e.Filter,
-                $"{LaneOf(e.Project, e.Target)}\n{e.Start:HH:mm} {e.Filter} {EntityDetail.FormatExposure(e.ExposureSeconds)}\nHFR {e.Hfr:0.00}" +
+                $"{LaneOf(e.Project, e.Target)}\n{e.Start:HH:mm} {e.Filter} {TimeText.Exposure(e.ExposureSeconds)}\nHFR {e.Hfr:0.00}" +
                 (e.Stars is int st ? $" · {st:N0} stars" : ""))).ToList();
 
             var humidity = HumidityLines(log.Conditions ?? new List<ConditionsSample>(), from, to);
@@ -347,7 +347,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             var overhead = idle.Where(i => !i.IsGap).ToList();
             if (overhead.Count > 0) {
                 items.Add(new SummaryItem("Overhead", TimeText.Duration(Sum(overhead)),
-                    "Slews, centering, autofocus, flips, guiding and other work between frames\n" +
+                    "Slews, centering, autofocus, flips, guiding, saving frames and other work between frames\n" +
                     string.Join("\n", overhead.GroupBy(i => i.Kind).OrderByDescending(g => Sum(g)).Select(g => $"{ActivityClassifier.Name(g.Key)}: {TimeText.Duration(Sum(g))} ({g.Count()}×)"))));
             }
             var waits = idle.Where(i => i.Kind == ActivityKind.Waiting).ToList();
@@ -416,9 +416,9 @@ namespace Nina.Plugin.TargetStatus.Session {
 
         internal static string ExposureTip(ExposureRecord e, string lane, ExposureRun run) => string.Join("\n", new[] {
             lane,
-            $"{e.Filter} {EntityDetail.FormatExposure(e.ExposureSeconds)} · {e.Start:HH:mm:ss} – {e.End:HH:mm:ss}",
+            $"{e.Filter} {TimeText.Exposure(e.ExposureSeconds)} · {e.Start:HH:mm:ss} – {e.End:HH:mm:ss}",
             string.Join(" · ", new[] { e.Hfr is double h ? $"HFR {h:0.00}" : null, e.Stars is int s ? $"{s:N0} stars" : null, e.RmsArcsec is double r ? $"RMS {r:0.00}\"" : null }.Where(x => x != null)),
-            run != null && run.Count > 1 ? $"Run: {run.Count} × {EntityDetail.FormatExposure(run.ExposureSeconds)} {run.Filter}, {run.Start:HH:mm} – {run.End:HH:mm}" : null,
+            run != null && run.Count > 1 ? $"Run: {run.Count} × {TimeText.Exposure(run.ExposureSeconds)} {run.Filter}, {run.Start:HH:mm} – {run.End:HH:mm}" : null,
         }.Where(s => !string.IsNullOrEmpty(s)));
 
         private static string Range(DateTime s, DateTime e) => $"{s:HH:mm} – {e:HH:mm} ({TimeText.Duration(e - s)})";

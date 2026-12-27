@@ -374,7 +374,7 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             new[] { b.TargetName, string.IsNullOrEmpty(b.ProjectName) ? null : $"Project: {b.ProjectName}", $"{b.Start:HH:mm} – {b.End:HH:mm} ({TimeText.Duration(b.End - b.Start)})" }
             .Where(s => s != null)
             .Concat(b.Filters.GroupBy(f => (f.FilterName, f.ExposureSeconds)).Select(g =>
-                $"{g.Key.FilterName}{Captured(b, g.Key.FilterName, g.Key.ExposureSeconds, g.Min(f => f.PlannedBefore), progress)}: {g.Sum(f => f.Count)} × {EntityDetail.FormatExposure(g.Key.ExposureSeconds)}")));
+                $"{g.Key.FilterName}{Captured(b, g.Key.FilterName, g.Key.ExposureSeconds, g.Min(f => f.PlannedBefore), progress)}: {g.Sum(f => f.Count)} × {TimeText.Exposure(g.Key.ExposureSeconds)}")));
 
         /// <summary>" (captured/wanted)" for a filter of a target: TS's database count plus what earlier nights plan; empty when unknown.</summary>
         private static string Captured(PlanBlock b, string filter, double exposure, int plannedBefore, IReadOnlyDictionary<string, List<Data.ExposurePlanRow>> progress) {

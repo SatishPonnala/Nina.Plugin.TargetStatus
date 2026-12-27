@@ -200,7 +200,8 @@
         </DockPanel>
 
         <!-- The night in figures. -->
-        <ItemsControl Grid.Row="1" ItemsSource="{Binding Night.Summary}" Margin="2,0,2,4" Focusable="False">
+        <StackPanel Grid.Row="1">
+        <ItemsControl ItemsSource="{Binding Night.Summary}" Margin="2,0,2,4" Focusable="False">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
@@ -217,6 +218,21 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <!-- Why Target Scheduler's plan is missing, while the plan is to be shown. -->
+        <TextBlock Text="{Binding PlanNote}" Margin="2,0,2,6" TextWrapping="Wrap">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                    <Setter Property="Visibility" Value="{Binding PlanNote, Converter={x:Static local:SessionChartView.NotEmpty}, FallbackValue=Collapsed}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowPlan}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+        </StackPanel>
 
         <!-- Fills the panel; scrolls instead of squeezing many lanes. -->
         <!-- Chart and legend together: a few lanes leave the room below the legend, not between the bars. -->

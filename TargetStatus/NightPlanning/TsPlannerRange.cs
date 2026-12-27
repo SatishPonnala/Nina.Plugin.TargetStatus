@@ -172,7 +172,7 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
 
             void Close() {
                 if (id != null) {
-                    entries.Add(new ForecastEntry(name, false, from, to, string.Join(" · ", exposures.Select(x => $"{x.Filter} {x.Count}×{EntityDetail.FormatExposure(x.Exposure)}")),
+                    entries.Add(new ForecastEntry(name, false, from, to, string.Join(" · ", exposures.Select(x => $"{x.Filter} {x.Count}×{TimeText.Exposure(x.Exposure)}")),
                                                   id, project, exposures));
                 }
                 id = null;

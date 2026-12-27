@@ -19,6 +19,8 @@ namespace Nina.Plugin.TargetStatus.Session {
         Dithering,
         Calibration,
         Camera,
+        /// <summary>A frame is done and NINA is measuring and saving it; Target Scheduler waits for that before it goes on.</summary>
+        Saving,
         Waiting,
         Unsafe,
         Other,

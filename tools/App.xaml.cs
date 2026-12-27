@@ -9,7 +9,6 @@ namespace Nina.Plugin.TargetStatus.Preview {
             Theme.All[0].Apply(Resources);
             // The plugin's real panel templates, exactly as NINA would load them.
             Resources.MergedDictionaries.Add(new TargetStatusTemplate());
-            Resources.MergedDictionaries.Add(new SequenceStatusTemplate());
             // --session: the Session Timeline simulator. Optional: --theme n, --scenario n, --at HH:mm, --png file (save a picture and exit).
             if (Array.IndexOf(e.Args, "--session") >= 0) {
                 string Arg(string name) => Array.IndexOf(e.Args, name) is int i && i >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null;

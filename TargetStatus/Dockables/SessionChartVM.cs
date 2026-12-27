@@ -64,7 +64,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             PreviousCommand = new SimpleCommand(() => Step(-1));
             NextCommand = new SimpleCommand(() => Step(+1));
             TonightCommand = new SimpleCommand(() => { pastNight = null; pastLog = null; Rebuild(); });
-            RefreshPlanCommand = SequenceMonitor.RefreshPlanCommand;
+            RefreshPlanCommand = PlanMonitor.RefreshPlanCommand;
             OpenFolderCommand = new SimpleCommand(OpenFolder);
 
             var dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
@@ -128,6 +128,10 @@ namespace Nina.Plugin.TargetStatus.Dockables {
         private string message = "Starting…";
         public string Message { get => message; private set { message = value; RaisePropertyChanged(); } }
 
+        private string planNote;
+        /// <summary>Tonight only: why Target Scheduler's plan is missing or out of date; null when it isn't.</summary>
+        public string PlanNote { get => planNote; private set { if (planNote != value) { planNote = value; RaisePropertyChanged(); } } }
+
         private bool isLive = true;
         public bool IsLive { get => isLive; private set { isLive = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(IsPast)); } }
         public bool IsPast => !isLive;
@@ -183,6 +187,7 @@ namespace Nina.Plugin.TargetStatus.Dockables {
                 // Before anything can fail: away from tonight there is always a way back.
                 IsLive = pastNight == null;
                 CanGoForward = !IsLive;
+                PlanNote = IsLive && !string.IsNullOrEmpty(recorder.PlanMessage) ? $"Target Scheduler's plan: {recorder.PlanMessage}" : null;
                 if (log == null) {
                     Night = null;
                     Message = $"Nothing was recorded on the night of {pastNight:ddd d MMM}";

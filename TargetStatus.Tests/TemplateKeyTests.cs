@@ -22,7 +22,6 @@ namespace Nina.Plugin.TargetStatus.Tests {
                 try {
                     var all = new ResourceDictionary();
                     all.MergedDictionaries.Add(new TargetStatusTemplate());
-                    all.MergedDictionaries.Add(new SequenceStatusTemplate());
                     all.MergedDictionaries.Add(new SessionChartTemplate());
                     found = all.Contains(viewModel.FullName + "_Dockable") && all[viewModel.FullName + "_Dockable"] is DataTemplate;
                 } catch (Exception ex) {
@@ -35,31 +34,6 @@ namespace Nina.Plugin.TargetStatus.Tests {
 
             Assert.Null(failure);
             Assert.True(found, $"No DataTemplate keyed \"{viewModel.FullName}_Dockable\"");
-        }
-
-        /// <summary>
-        /// NINA's MiniSequencerDataTemplateSelector looks up <c>FullName + "_Mini"</c>; TS's container type is
-        /// NINA.Plugin.TargetScheduler.Sequencer.TargetSchedulerContainer.
-        /// </summary>
-        [Fact]
-        public void TargetSchedulerContainer_MiniTemplate_IsKeyedTheWayNinaLooksItUp() {
-            Exception failure = null;
-            bool found = false;
-            var thread = new Thread(() => {
-                try {
-                    var dict = new SequenceStatusTemplate();
-                    const string key = "NINA.Plugin.TargetScheduler.Sequencer.TargetSchedulerContainer_Mini";
-                    found = dict.Contains(key) && dict[key] is DataTemplate;
-                } catch (Exception ex) {
-                    failure = ex;
-                }
-            });
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
-
-            Assert.Null(failure);
-            Assert.True(found);
         }
     }
 }

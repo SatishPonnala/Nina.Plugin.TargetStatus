@@ -68,6 +68,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             [ActivityKind.Dithering] = OxyColor.Parse("#9C8FC2"),
             [ActivityKind.Calibration] = OxyColor.Parse("#6D8B74"),
             [ActivityKind.Camera] = OxyColor.Parse("#7FA7C9"),
+            [ActivityKind.Saving] = OxyColor.Parse("#A88F7A"),
             [ActivityKind.Other] = OxyColor.Parse("#8D8D8D"),
         };
 
@@ -169,7 +170,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             }
             foreach (var r in n.Runs) {
                 int lane = lanes.IndexOf(r.Lane);
-                string tip = $"{r.Lane}\n{r.Filter}: {r.Count} × {EntityDetail.FormatExposure(r.ExposureSeconds)}\n{r.Start:HH:mm} – {r.End:HH:mm} ({TimeText.Duration(r.End - r.Start)})" +
+                string tip = $"{r.Lane}\n{r.Filter}: {r.Count} × {TimeText.Exposure(r.ExposureSeconds)}\n{r.Start:HH:mm} – {r.End:HH:mm} ({TimeText.Duration(r.End - r.Start)})" +
                              (n.LaneNotes.TryGetValue(r.Lane, out var note) ? $"\n{note}" : "");
                 var (key, line) = Stack(r.Target, r.Filter);
                 bars.Add(lane, r.Start, r.End, OxyColors.Transparent, r.Filter, tip + line, key); // after the frames: its label on top, their tooltips first

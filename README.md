@@ -3,10 +3,6 @@
 An Imaging-tab panel that shows per-filter progress for the target that Target Scheduler (TS) is imaging:
 Filter, Exposure, Desired, Acquired, Accepted and % Complete, plus a Total row. The filter in use is highlighted.
 
-It also fills the **Target Scheduler Container** in NINA's own Sequence panel, which TS leaves empty: tonight's plan,
-TS's event containers, the steps it has run and the plan running now, with a spinner on what is running and a tick on
-everything that has finished.
-
 The **Night Plan** on its page (Plugins → Target Status → **Target Preview** tab) shows TS's plan for any night as a Gantt chart, so gaps are easy to spot.
 Next to it, **Target Altitudes** charts every TS target's altitude on a chosen night, active or not, with each one's imaging window in green.
 
@@ -39,7 +35,7 @@ The deploy step copies `NINA.Plugin.TargetStatus.dll` and its `.pdb` to
 No other DLLs are needed: System.Data.SQLite ships with NINA.
 
 In NINA, go to Imaging tab → panel list (top-right) → **Target Status**. Like any NINA panel, it can be dragged out
-to float as its own window. The Target Scheduler block appears in the Imaging tab's **Sequence** panel by itself.
+to float as its own window.
 
 ## How it works
 
@@ -64,74 +60,6 @@ to float as its own window. The Target Scheduler block appears in the Imaging ta
   Filter and % complete are always shown. Everything is on by default; changes are saved per NINA profile.
 - **Failure handling:** every error is logged and shown as "Progress unavailable: …" in the panel. Nothing is thrown
   into NINA's message broker or image pipeline.
-
-## Target Scheduler container in NINA's Sequence panel
-
-TS 5.11 ships no mini-sequencer template for its container, so NINA's Imaging-tab **Sequence** panel shows
-"Target Scheduler Container" with nothing under it. The plugin adds
-`NINA.Plugin.TargetScheduler.Sequencer.TargetSchedulerContainer_Mini`, the key NINA's `MiniSequencerDataTemplateSelector`
-looks up, so that block shows TS's night right in the sequence tree:
-
-- **Event containers** first: the non-empty custom ones (Before Wait, After Wait, Before New Target, After Each
-  Exposure, After Each Target, After Target Complete, After All Targets) with their instructions.
-- **Then the night, by project and target.** Each project is a parent node; each target appears **once** under it,
-  however many times TS planned or visited it. A target node merges:
-  - **the plan:** TS's Scheduler Preview (planned window, filter × count). It is fetched from TS's local read-only API
-    (`GET http://localhost:{port}/ts/v0/profiles/{id}/preview?startTime=<now>`, TS 5.9+). `startTime` matters: without it
-    TS previews from midday of the current date, which after midnight is the next night. The preview names targets
-    only, so the plugin also reads `GET /profiles/{id}/projects` and `GET /projects/{id}/targets` (active projects) to
-    put each target under its project; if that fails, a target that has run tonight takes its project from TS's log,
-    and the rest go under "Other targets". **Turn the API on** in TS → profile preferences → API Preferences; the block
-    says so when it's off. Fetched when the sequence starts, when the block first appears and when TS switches target
-    (`NewTargetStart`), at most once every 5 minutes, plus on demand with **Refresh plan**. Each fetch keeps the part
-    of the night that already ended. A TS 5.11 preview saves nothing to TS's database, but it does reset TS's in-memory
-    dither state and can advance its in-memory filter rotation; the fetch limits above keep that small. TS before 5.9.6
-    (NINA 3.2) or 5.10.4 (NINA 3.3) also saved the advanced filter cadence to the database.
-  - **the whole plan per filter:** TS's preview splits a target's night into visits, each with its own exposure list
-    (often one filter per visit), so the plugin sums every visit tonight per filter and exposure length. The target
-    row shows that total ("R 20×60s · G 20×60s · B 20×60s"), and under it one row per filter ("60s", plan 20,
-    5 taken), the filter being exposed now with the spinner. Taken counts come from TS's log
-    (finished `TakeExposure` rows of that filter). Filters taken tonight that the plan doesn't list get a row too.
-  - **what ran:** TS's own log (`SchedulerProgress.ProgressItemList`, group text "Project / Target : time"), in a
-    folded **Steps** group under the target. TS logs one row per exposure, so repeats of the same step and filter
-    become one folded group showing how many ("TakeExposure  R · 12"); expand it for every single entry (#1, #2, …)
-    with its own times and tick or spinner. The group stays folded while it runs. The target's time span is
-    its actual start and its planned (or, once done, actual) end.
-  - **status:** running only while TS is imaging it; a tick once it ran and isn't planned again; pending if it is
-    still to come; skipped if its planned time passed and TS never imaged it. A project rolls up its targets. Done
-    projects and targets start folded; the target being imaged unfolds.
-
-  TS's per-target plan container (which TS runs outside the container's Items) isn't shown: its steps are already in
-  the log. Waits aren't shown.
-
-**Planned vs actual:** planned values (from TS's preview) are in their own dim, italic column prefixed "plan"
-("plan 17:04–19:53", "plan 20"); actual values (from TS's log) are in the next column ("since 10:53", "10:52–10:53",
-"5 taken"). Both columns line up down the block, and each has a tooltip saying where it comes from. A target TS hasn't
-started yet has a plan and no actual.
-
-**Layout:** a separator line above each project and between targets of the same project, and an icon per kind of row:
-folder (project), bullseye (target), filter wheel (filter, Switch Filter), list (Steps), arrow (Slew), flag
-(Before Target), camera (Take Exposure), four-way arrows (Dither), pause bars (Paused).
-
-Each row has a status mark: NINA's spinner while running (only while the sequence is actually running: NINA can
-leave items marked running after a stop, and those show as not started), a tick when finished, a red cross if it failed, a double
-chevron if skipped, a faint ring if not started; disabled items are dimmed. Rows show start time and duration. Chevrons
-fold the block's own rows only, never the sequence.
-
-Conditions and triggers are shown, disabled items are hidden, and containers fold away as they finish.
-
-**How it updates (no polling):** TS is read by property name (no compile-time reference, verified with TS 5.11).
-When NINA first draws the block, the plugin subscribes to the change notifications of TS's own objects:
-TS's progress list (`ProgressItemList`, an observable collection: a new step) and its unfinished row (`PropertyChanged`
-when TS finishes it), the TS container and its event containers with their `Items`, `Conditions` and `Triggers`
-collections, and every NINA item, condition and trigger shown (`PropertyChanged`, e.g. `Status`). It also listens to
-NINA's `SequenceStarting` / `SequenceFinished`, TS's message-broker topics, a plan fetch finishing and settings
-changes. Any of these schedules a rebuild; a burst within 200 ms becomes one. A rebuild reads only getters and the
-containers' own `Get*Snapshot()` methods, merges the rows by reference (fold state survives), and re-targets the
-subscriptions to what is now shown. Nothing runs while nothing changes, so a running row shows "since 01:01"
-rather than a ticking elapsed time, and a planned target turns "skipped" at the next change after its window passes.
-Subscriptions are dropped on plugin teardown; they don't keep a replaced sequence alive.
-If a later TS version ships its own `TargetSchedulerContainer_Mini`, whichever dictionary NINA merges last wins.
 
 ## Target Altitude panel
 
@@ -161,7 +89,9 @@ side (under 5% of the width together), even when the sequence was started in the
 anything done in daylight beyond that is cut off.
 
 - **Not imaging** (top lane): every stretch without a light frame, coloured by what was going on: slew, center (plate
-  solve), autofocus, meridian flip, guiding start, dither, calibration frames, camera cooling, other instructions.
+  solve), autofocus, meridian flip, guiding start, dither, calibration frames, camera cooling, saving, other instructions.
+  Work started by a trigger names it: "Autofocus (AF After Filter Change)". "Saving" is the time after each frame in which NINA
+  detects its stars and saves it: TS waits for that before it plans the next exposure.
   Waits are hatched. Waiting for the safety monitor is hatched in the warning colour, and every unsafe period is shaded
   from top to bottom, every lane and the HFR strip, with bold warning stripes, dashed edges and ⚠ signs. Dark time with nothing going on is hatched too, and its tooltip says why: the sequence wasn't running,
   or nothing was recorded at all (NINA not running).
@@ -176,8 +106,15 @@ anything done in daylight beyond that is cut off.
   The frame being taken now is drawn up to "now", with a dashed outline to when it will finish.
 - **Target Scheduler's plan** (the **Plan** button): what TS still plans after "now" as faint bars with a dashed outline
   (planned waits hatched), and, under each lane, a thin line in the filter's colour for what it had planned for the time
-  already past, so plan and outcome can be compared. ⟳ asks TS for a fresh plan. The plan is the one the Target Scheduler
-  block in the Sequence panel gets (TS's API must be on).
+  already past, so plan and outcome can be compared. ⟳ asks TS for a fresh plan. It comes from TS's local read-only API
+  (`GET http://localhost:{port}/ts/v0/profiles/{id}/preview?startTime=<now>`, TS 5.9+), so **turn the API on** in TS → profile
+  preferences → API Preferences; the panel says so when it's off. `startTime` matters: without it TS previews from midday
+  of the current date, which after midnight is the next night. Projects come from `/profiles/{id}/projects` and
+  `/projects/{id}/targets`. The plan is fetched when a sequence with a Target Scheduler container is loaded, when the sequence
+  starts and when TS switches target (`NewTargetStart`), at most once every 5 minutes, plus on demand with ⟳. Each fetch
+  keeps the part of the night that already ended. A TS 5.11 preview saves nothing to TS's database, but it does reset TS's
+  in-memory dither state and can advance its in-memory filter rotation; the limits above keep that small. TS before 5.9.6
+  (NINA 3.2) or 5.10.4 (NINA 3.3) also saved the advanced filter cadence to the database.
 - **HFR** (the **HFR** button): each frame's HFR under the lanes, in its filter's colour, to spot focus drift and cloud.
 - **Humidity** (the **RH** button): a strip at the bottom with the night's relative humidity from NINA's Weather device
   (solid blue), and a dashed line for a power box read separately, if set. Hover a line for the reading's time,
@@ -364,7 +301,7 @@ every 5 minutes, so window edges are good to about 2½ minutes. The code is in [
 
 NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view model full type name>_Dockable`
 (e.g. `Nina.Plugin.TargetStatus.Dockables.TargetStatusVM_Dockable`). With any other key the panel shows its type name.
-[TemplateKeyTests.cs](TargetStatus.Tests/TemplateKeyTests.cs) checks it and the `_Mini` key above.
+[TemplateKeyTests.cs](TargetStatus.Tests/TemplateKeyTests.cs) checks it.
 
 ## If TS changes
 
@@ -375,8 +312,7 @@ NINA's `PaneTemplateSelector` finds a plugin panel's template only by `<view mod
   [TsFilterRules.cs](TargetStatus/Altitudes/TsFilterRules.cs). To check another TS build without NINA, list its DLL(s) in
   `TARGETSCHEDULER_DLLS` (separated by `;`) and run `TsFilterRulesTests`.
 - Schema change: update the SQL in [TsDatabase.cs](TargetStatus/Data/TsDatabase.cs).
-- Container change (property names `SchedulerProgress`, `ProgressItemList`, the `…Container` event containers): update
-  `TargetSchedulerAdapter` in [SequenceTreeBuilder.cs](TargetStatus/Sequence/SequenceTreeBuilder.cs).
+- Container type renamed (`TargetSchedulerContainer`): update `SchedulerLoaded` in [PlanMonitor.cs](TargetStatus/Sequence/PlanMonitor.cs).
 - Topic or header change: update [TsMessageListener.cs](TargetStatus/Messaging/TsMessageListener.cs).
   The image-metadata fallback keeps the panel working in the meantime.
 - Completion rule change: compare against TS's `Planning/Exposures/ExposureCompletionHelper.cs`.
@@ -421,8 +357,5 @@ Command-line options for screenshots: `--theme n`, `--scenario n` (0–6, in the
 (save a picture of the panel and exit; with `--settings`, of the settings tab instead; `--zoom 22:30-00:30` zooms the chart first), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
 
 The right-hand "Preview controls" panel switches colour schema and sample target, changes the scheduler
-status, and simulates image saves, grading, filter changes and a database error. Its "Sequence rows" tab shows the
-row template the Target Scheduler block uses, on a sample night built from real NINA container classes. Use **Step**, **Fail next**,
-**Auto-run** and **Reset** to walk through it, or start it part-way through:
-`dotnet run --project tools -c Release -- --sequence 22 --fail-step 15`. Rows and % complete come
+status, and simulates image saves, grading, filter changes and a database error. Rows and % complete come
 from the plugin's own `BuildRows` / `CompletionCalculator`, so the numbers match what NINA shows.

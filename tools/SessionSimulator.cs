@@ -123,7 +123,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 var frameEnd = at.AddSeconds(s.ExposureSeconds);
                 var done = frameEnd + Download;
                 if (done > end) { done = end; }
-                Put(log, at, Min(done, until), sample);
+                Put(log, at, Min(Min(frameEnd, done), until), sample);
+                Put(log, frameEnd, Min(done, until), new ActivitySample(ActivityKind.Saving, ActivityClassifier.SavingFrame));
                 if (done > until || frameEnd + Download > end) { break; } // still exposing, or cut short by what came next
                 log.AddExposure(new ExposureRecord {
                     Start = at, End = frameEnd, Target = s.Target, Project = s.Project, Filter = s.Filter, ExposureSeconds = s.ExposureSeconds,
