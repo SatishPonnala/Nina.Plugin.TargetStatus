@@ -28,7 +28,37 @@ namespace Nina.Plugin.TargetStatus.Session {
         private const double LabelRoom = 15, MinBarPixels = 12;
         public const string IdleLane = "Not imaging";
 
-        /// <summary>The height below which lanes get cramped: the panel scrolls rather than squeeze them.</summary>
+        /// <summary>The lanes' axis starts this far above the first lane's middle, and runs this much past one unit per lane.</summary>
+        private const double LaneTop = -0.85, LaneExtra = 0.4;
+        /// <summary>However short the panel, the chart is tall enough for this many lanes above the strips.</summary>
+        private const int FewestLanes = 2;
+
+        /// <summary>
+        /// How many lanes' worth of the lanes' axis is on show, of how many: all of it while every lane gets its pixels, else what
+        /// fits at that size. The rest is scrolled to, while the strips and the time axis below stay put.
+        /// </summary>
+        public static (double Visible, double All) LaneView(int lanes, double lanesPixels) {
+            double all = lanes + LaneExtra;
+            return (lanesPixels >= LanePixels * lanes - 1 ? all : Math.Min(all, Math.Max(lanesPixels, 1) / LanePixels), all);
+        }
+
+        /// <summary>The same for a night's chart of a given height.</summary>
+        public static (double Visible, double All) LaneView(SessionNight n, double height, bool showHfr, bool showHumidity, double hfrPixels = HfrPixels, double rhPixels = HumidityPixels) {
+            var (rh, hfr) = StripShares(height, showHfr && n.Hfr.Count > 0, showHumidity && HasHumidity(n), hfrPixels, rhPixels);
+            return LaneView(n.Lanes.Count + 1, (height - Chrome) * (1 - rh - hfr));
+        }
+
+        /// <summary>The first and last position of the lanes' axis when scrolled down by so many lanes.</summary>
+        public static (double Minimum, double Maximum) LaneRange((double Visible, double All) view, double scroll) {
+            double top = LaneTop + Math.Clamp(scroll, 0, view.All - view.Visible);
+            return (top, top + view.Visible);
+        }
+
+        /// <summary>The least height the chart is drawn at: a couple of lanes, which scroll, above the strips.</summary>
+        public static double SmallestHeight(SessionNight n, bool showHfr, bool showHumidity, double hfrPixels = HfrPixels, double rhPixels = HumidityPixels) =>
+            MinHeight(n, showHfr, showHumidity, hfrPixels, rhPixels) - LanePixels * Math.Max(0, n.Lanes.Count + 1 - FewestLanes);
+
+        /// <summary>The height below which lanes get cramped: they scroll rather than squeeze.</summary>
         public static double MinHeight(SessionNight n, bool showHfr, bool showHumidity = false, double hfrPixels = HfrPixels, double rhPixels = HumidityPixels) =>
             Chrome + LanePixels * (n.Lanes.Count + 1) + (showHfr && n.Hfr.Count > 0 ? hfrPixels : 0) + (showHumidity && HasHumidity(n) ? rhPixels : 0);
 
@@ -75,7 +105,7 @@ namespace Nina.Plugin.TargetStatus.Session {
         public static OxyColor ActivityColor(ActivityKind kind) => activityColors.TryGetValue(kind, out var c) ? c : activityColors[ActivityKind.Other];
 
         public static PlotModel Build(SessionNight n, ChartColors colors, bool showPlan, bool showHfr, double height, bool showMoon = true, bool showHumidity = true,
-                                      double hfrPixels = HfrPixels, double rhPixels = HumidityPixels, (DateTime From, DateTime To)? view = null) {
+                                      double hfrPixels = HfrPixels, double rhPixels = HumidityPixels, (DateTime From, DateTime To)? view = null, double laneScroll = 0) {
             bool hfr = showHfr && n.Hfr.Count > 0;
             bool rh = showHumidity && HasHumidity(n);
             var lanes = new List<string> { IdleLane }.Concat(n.Lanes).ToList();
@@ -90,7 +120,10 @@ namespace Nina.Plugin.TargetStatus.Session {
             // steps follow it; the axis can be zoomed and panned within the night, never past it.
             var (viewFrom, viewTo) = View(from, to, view);
             // Pixels per lane at this height: bars and the plan line keep their size in pixels whatever the panel's height.
-            double perLane = Math.Max(1, (height - Chrome) * (1 - share)) / (lanes.Count + 0.4);
+            double lanesPixels = Math.Max(1, (height - Chrome) * (1 - share));
+            var laneView = LaneView(lanes.Count, lanesPixels);
+            var (laneMin, laneMax) = LaneRange(laneView, laneScroll);
+            double perLane = lanesPixels / laneView.Visible;
             // Bars leave room above for the lane's name and below for the past plan's line.
             double half = Math.Min(0.3, Math.Clamp(perLane - 2 * LabelRoom, MinBarPixels, MaxBarPixels) / 2 / perLane);
 
@@ -106,7 +139,7 @@ namespace Nina.Plugin.TargetStatus.Session {
                 MajorGridlineStyle = LineStyle.Solid, MajorGridlineColor = OxyColor.FromAColor(30, colors.Text), MinorTickSize = 0,
             });
             model.Axes.Add(new LinearAxis {
-                Key = "lane", Position = AxisPosition.Left, StartPosition = 1, EndPosition = share, Minimum = -0.85, Maximum = lanes.Count - 0.45,
+                Key = "lane", Position = AxisPosition.Left, StartPosition = 1, EndPosition = share, Minimum = laneMin, Maximum = laneMax,
                 MajorStep = 1, MinorTickSize = 0, MajorTickSize = 0, IsZoomEnabled = false, IsPanEnabled = false, TextColor = colors.Text,
                 LabelFormatter = _ => "", AxislineStyle = LineStyle.None,
             });
@@ -329,11 +362,17 @@ namespace Nina.Plugin.TargetStatus.Session {
             public double Start { get; init; }
             public OxyColor Backdrop { get; init; }
 
-            public override OxyRect GetClippingRect() => PlotModel.PlotArea;
+            /// <summary>The lanes' part of the plot: a lane scrolled out of it isn't named over the strips.</summary>
+            public override OxyRect GetClippingRect() {
+                var area = PlotModel.PlotArea;
+                double top = Math.Min(YAxis.ScreenMin.Y, YAxis.ScreenMax.Y), bottom = Math.Max(YAxis.ScreenMin.Y, YAxis.ScreenMax.Y);
+                return new OxyRect(area.Left, top, area.Width, bottom - top);
+            }
 
             public override void Render(IRenderContext rc) {
                 if (string.IsNullOrEmpty(Text)) { return; }
                 var area = PlotModel.PlotArea;
+                if (Math.Max(YAxis.Transform(Lane - Half), YAxis.Transform(Lane + Half)) <= area.Top) { return; } // scrolled off the top
                 var size = rc.MeasureText(Text, ActualFont, FontSize, FontWeights.Normal);
                 double barTop = Math.Min(YAxis.Transform(Lane - Half), YAxis.Transform(Lane + Half));
                 double x = Math.Max(area.Left + 4, Math.Min(XAxis.Transform(Start), area.Right - size.Width - 6));

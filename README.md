@@ -124,8 +124,11 @@ anything done in daylight beyond that is cut off.
   source's range and last reading. Where readings stopped (NINA closed, device disconnected) the line breaks.
 - **Zoom and pan**, as in a trading chart: the mouse wheel zooms the time around the pointer (down to 10 minutes), a drag
   pans along the night, Shift+drag draws a box to zoom to. **Reset zoom** (top right, while zoomed) or a double-click shows
-  the whole night again; Shift+wheel scrolls the lanes. The zoom stays while the chart refreshes, and bar names and time
+  the whole night again. The zoom stays while the chart refreshes, and bar names and time
   labels follow what is on show. Clicking a frame still opens its live stack.
+- **Pointer line:** a vertical line follows the pointer through the lanes and the strips, with its time on the time axis.
+- **Many targets:** when the lanes don't all fit the panel, they scroll inside the chart, by the bar at their right or Shift+wheel,
+  while the HFR and humidity strips, the time axis and the legend stay in view. Only a very short panel scrolls as a whole.
 - **Splitters:** drag the grip on the edge above the strips to make them taller or shorter than the lanes, and the grip
   between the HFR and humidity strips to share their room differently. The heights are saved per NINA profile.
 - **Moon:** its phase beside the night's name ("Waxing gibbous 72% · sets 03:40") and as the icon of the moon button,
@@ -248,7 +251,7 @@ the OxyPlot that ships with NINA.
 ## Target Altitudes
 
 Plugins → Target Status → **Target Altitudes** tab. Every target of the active profile in TS's database, whatever the state of
-the target or its project, over one night: pick the evening (◀ ▶ step a night, **Tonight** returns). Eighteen curves on one chart
+the target or its project, over one night: pick the evening (◀ ▶ step a night, **Tonight** goes to today's date). Eighteen curves on one chart
 would be a tangle, so the tab draws them to stay readable:
 
 - **One altitude chart, quiet by default.** Every target is a faint hairline, for context only: no colours, no labels. The moon is
@@ -263,6 +266,11 @@ would be a tangle, so the tab draws them to stay readable:
 - **Window strip.** Under the chart, one row per target on the same time axis: a thin line while it is above the horizon, a green
   bar per imaging window, a tick at transit. At the right, the first window's start and the last's end, and the total length.
   **Order** sorts by window start (default), transit, window length or name; the numbers follow.
+- **Both charts stay in view.** When there are more rows than fit, the list, the strip and the window times scroll together in their
+  own area, by the scroll bar at their right or the wheel, while the altitude chart above and the time axis below stay put. The
+  area follows the height of NINA's window. The wheel over the rows first brings the charts fully into view, then scrolls the
+  rows; anywhere else it scrolls the page. Pinning a target on the chart scrolls to its row.
+- **Pointer line.** Over either chart, one vertical line follows the pointer through both, with its time on both time axes.
 - **Filters.** **+** beside a target opens a sub-row per exposure template of its enabled exposure plans, under the target in the list
   and the strip: a bar in the filter's colour (as on the Night Plan tab) for each window that filter has, after its own darkness
   and moon avoidance, with its times at the right. **−** closes them. Pinning a target opens its filters and unpinning closes them. The target's green window
@@ -330,7 +338,7 @@ dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3
 
 `dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
 on sample nights: one with gaps, one fully booked and one with the API off. `--tab 1` opens the Target Altitudes tab on sample
-targets, `--pin 2,5` pins those targets, and `--png file.png` saves a picture of the page and exits.
+targets, `--pin 2,5` pins those targets, `--targets 40` makes a long list, `--at 22:30` shows the pointer line at that time, and `--png file.png` saves a picture of the page and exits.
 
 `dotnet run --project tools -c Release -- --session` opens the **Session Timeline simulator** (also from the main preview
 window: Preview controls → *Open the Session Timeline simulator…*). It is the plugin's real panel fed by a simulated night,
@@ -354,7 +362,7 @@ through the plugin's own `SessionLog` and `SessionLayout`, so it shows what NINA
   (`%LOCALAPPDATA%\NINA\TargetStatus\Sessions\*.json`); save the simulated record as JSON or the panel as a PNG.
 
 Command-line options for screenshots: `--theme n`, `--scenario n` (0–6, in the order above), `--at HH:mm` and `--png file.png`
-(save a picture of the panel and exit; with `--settings`, of the settings tab instead; `--zoom 22:30-00:30` zooms the chart first), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
+(save a picture of the panel and exit; with `--settings`, of the settings tab instead; `--zoom 22:30-00:30` zooms the chart first, `--pointer 23:10` shows the pointer line there), e.g. `-- --session --scenario 1 --at 00:30 --png clouds.png`.
 
 The right-hand "Preview controls" panel switches colour schema and sample target, changes the scheduler
 status, and simulates image saves, grading, filter changes and a database error. Rows and % complete come

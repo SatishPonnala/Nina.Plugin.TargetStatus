@@ -13,16 +13,17 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
     /// <summary>
     /// The Target Altitudes tab's two charts. The altitude chart draws every target as a faint hairline, for context, and in
     /// full only the targets pinned to it (each in its own colour, its windows stroked and shaded green) and the one under the
-    /// pointer. The strip below has one row per target with its windows as green bars. Both have the same side margins, so
-    /// their time axes line up.
+    /// pointer. The strip below has one row per target with its windows as green bars; it can scroll, so its time axis is a
+    /// chart of its own that stays put. All have the same side margins, so their times line up.
     /// </summary>
     public static class AltitudeSkyChart {
         /// <summary>Left, top, right and bottom margins of the altitude chart; the strip uses the same sides.</summary>
         public static readonly OxyThickness Margins = new(40, 8, 14, 24);
         public const double RowHeight = 20;
-        public const double StripBottom = 24;
+        /// <summary>The strip's time axis: its labels, and a sliver of plot area to hang them on.</summary>
+        public const double AxisHeight = 26;
 
-        public static double StripHeight(int rows) => StripBottom + RowHeight * Math.Max(1, rows);
+        public static double StripHeight(int rows) => RowHeight * Math.Max(1, rows);
 
         /// <summary>The pinned targets' colours, by slot: apart from the windows' green and the moon's yellow, readable on dark and light themes.</summary>
         public static readonly OxyColor[] PinColors = {
@@ -99,7 +100,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         /// <param name="lines">Row by row: a target (<see cref="AltitudeRow"/>), or one of its filters (<see cref="FilterRow"/>) under it.</param>
         public static PlotModel BuildStrip(AltitudeSky sky, IReadOnlyList<object> lines, AltitudeRow hovered, ChartColors colors) {
-            var model = Model(sky, colors, new OxyThickness(Margins.Left, 0, Margins.Right, StripBottom));
+            var model = Model(sky, colors, new OxyThickness(Margins.Left, 0, Margins.Right, 0));
+            model.Axes[0].IsAxisVisible = false; // drawn by BuildStripAxis
             int n = Math.Max(1, lines.Count);
             model.Axes.Add(new LinearAxis {
                 Key = "row", Position = AxisPosition.Left, Minimum = -0.5, Maximum = n - 0.5, StartPosition = 1, EndPosition = 0, IsAxisVisible = false,
@@ -145,6 +147,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 }
             }
             Cursor(model, colors, strip: true);
+            return model;
+        }
+
+        /// <summary>The strip's time axis on its own, to stay in place while the rows scroll above it.</summary>
+        public static PlotModel BuildStripAxis(AltitudeSky sky, ChartColors colors) {
+            var model = Model(sky, colors, new OxyThickness(Margins.Left, 0, Margins.Right, Margins.Bottom));
+            model.PlotAreaBorderThickness = new OxyThickness(0, 0, 0, 1);
+            model.Axes.Add(new LinearAxis { Position = AxisPosition.Left, Minimum = 0, Maximum = 1, IsAxisVisible = false, IsZoomEnabled = false, IsPanEnabled = false });
             return model;
         }
 
@@ -239,6 +249,10 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             if (model == null || !model.PlotArea.Contains(x, y) || model.Axes.FirstOrDefault(a => a.Position == AxisPosition.Bottom) is not { } axis) { return null; }
             return DateTimeAxis.ToDateTime(axis.InverseTransform(x));
         }
+
+        /// <summary>Where a time is across a chart that has been drawn, or null.</summary>
+        public static double? XAt(PlotModel model, DateTime time) =>
+            model != null && model.PlotArea.Width > 0 && model.Axes.FirstOrDefault(a => a.Position == AxisPosition.Bottom) is { } axis ? axis.Transform(X(time)) : null;
 
         /// <summary>Moves a chart's pointer line to a time, or hides it for null. True if it changed.</summary>
         public static bool MoveCursor(PlotModel model, DateTime? time) {

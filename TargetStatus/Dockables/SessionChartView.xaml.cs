@@ -79,8 +79,16 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             Chart.PreviewMouseWheel += (_, e) => {
                 if (Keyboard.Modifiers != ModifierKeys.Shift) { return; }
                 e.Handled = true;
-                Scroller.ScrollToVerticalOffset(Scroller.VerticalOffset - e.Delta / 3.0);
+                if (LaneBar.Maximum > 0) { LaneBar.Value = Math.Clamp(LaneBar.Value - e.Delta / 120.0, 0, LaneBar.Maximum); }
+                else { Scroller.ScrollToVerticalOffset(Scroller.VerticalOffset - e.Delta / 3.0); }
             };
+            LaneBar.ValueChanged += (_, e) => ScrollLanes(e.NewValue);
+            // Previewed: the chart may keep the mouse's moves to itself while it shows a tooltip or pans.
+            Chart.PreviewMouseMove += (_, e) => {
+                var at = e.GetPosition(Chart);
+                ShowPointer(Altitudes.AltitudeSkyChart.TimeAt(Chart.ActualModel, at.X, at.Y));
+            };
+            Chart.AddHandler(MouseLeaveEvent, new MouseEventHandler((_, _) => ShowPointer(null)), handledEventsToo: true);
             zoomSettled.Tick += (_, _) => {
                 // Redraw once the zoom settles (bar names and time steps for the new stretch), never in the middle of a drag.
                 if (Mouse.LeftButton == MouseButtonState.Pressed) { return; }
@@ -148,16 +156,18 @@ namespace Nina.Plugin.TargetStatus.Dockables {
                     GetValue(p) is SolidColorBrush b ? OxyColor.FromArgb(b.Color.A, b.Color.R, b.Color.G, b.Color.B) : fallback;
                 var colors = new ChartColors(Color(TextBrushProperty, OxyColors.White), Color(BackBrushProperty, OxyColors.Black),
                                              Color(EdgeBrushProperty, OxyColors.Gray), Color(WarnBrushProperty, OxyColors.Orange));
-                // Fill the panel above the legend, but no taller than the lanes need; scroll rather than squeeze.
+                // Fill the panel above the legend, but no taller than the lanes need; the lanes scroll rather than squeeze.
                 double room = Scroller.ActualHeight > 0 ? Scroller.ActualHeight - 8 - Math.Max(Legend.ActualHeight, 22) : 0;
                 var (hfrPixels, rhPixels) = StripPixels();
                 double height = drag != Edge.None ? dragHeight
                     : Math.Max(Math.Min(room, SessionChart.MaxHeight(night, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels)),
-                               SessionChart.MinHeight(night, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels));
+                               SessionChart.SmallestHeight(night, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels));
                 Chart.Height = height;
                 // A zoom belongs to its night: another night starts whole.
-                if (zoomNight != night.Night) { zoom = null; zoomNight = night.Night; }
-                var model = SessionChart.Build(night, colors, vm.ShowPlan, vm.ShowHfr, height, vm.ShowMoon, vm.ShowHumidity, hfrPixels, rhPixels, zoom);
+                if (zoomNight != night.Night) { zoom = null; laneScroll = 0; zoomNight = night.Night; }
+                laneView = SessionChart.LaneView(night, height, vm.ShowHfr, vm.ShowHumidity, hfrPixels, rhPixels);
+                UpdateLaneBar();
+                var model = SessionChart.Build(night, colors, vm.ShowPlan, vm.ShowHfr, height, vm.ShowMoon, vm.ShowHumidity, hfrPixels, rhPixels, zoom, laneScroll);
 #pragma warning disable CS0618 // AxisChanged: still OxyPlot 2.2's way to hear of a zoom or pan
                 if (model.Axes.FirstOrDefault(a => a.Key == "time") is { } time) { time.AxisChanged += OnZoomed; }
 #pragma warning restore CS0618
@@ -168,6 +178,52 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: Session: could not draw the chart: {ex}");
             }
+        }
+
+        // ---- Lanes and pointer --------------------------------------------------------------------------------------------
+
+        /// <summary>How far the lanes are scrolled down, in lanes. Kept while the chart refreshes.</summary>
+        private double laneScroll;
+        private (double Visible, double All) laneView = (1, 1);
+        private DateTime? pointer;
+
+        /// <summary>The bar beside the lanes, shown when they don't all fit.</summary>
+        private void UpdateLaneBar() {
+            double most = Math.Max(0, laneView.All - laneView.Visible);
+            double scroll = laneScroll = Math.Clamp(laneScroll, 0, most);
+            LaneBar.Maximum = most;
+            LaneBar.ViewportSize = LaneBar.LargeChange = laneView.Visible;
+            LaneBar.Value = scroll;
+            LaneBar.Visibility = most > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ScrollLanes(double to) {
+            if (to == laneScroll) { return; }
+            laneScroll = to;
+            if (Chart.ActualModel?.Axes.FirstOrDefault(a => a.Key == "lane") is not { } axis) { return; }
+            (axis.Minimum, axis.Maximum) = SessionChart.LaneRange(laneView, to);
+            Chart.HideTracker();
+            Chart.InvalidatePlot(false);
+        }
+
+        /// <summary>Puts the pointer line and its time on the chart, or hides them for null (the simulator uses it too).</summary>
+        public void ShowPointer(DateTime? time) {
+            pointer = time;
+            PlacePointer();
+        }
+
+        private void PlacePointer() {
+            var model = Chart.ActualModel;
+            double? x = pointer is { } t ? Altitudes.AltitudeSkyChart.XAt(model, t) : null;
+            bool shown = x >= model?.PlotArea.Left - 0.5 && x <= model.PlotArea.Right + 0.5; // zoomed, it may be off the chart
+            PointerLine.Visibility = PointerTime.Visibility = shown ? Visibility.Visible : Visibility.Hidden;
+            if (!shown) { return; }
+            Canvas.SetLeft(PointerLine, x.Value - 0.5);
+            Canvas.SetTop(PointerLine, model.PlotArea.Top);
+            PointerLine.Height = model.PlotArea.Height;
+            ((TextBlock)PointerTime.Child).Text = $"{pointer:HH:mm}";
+            Canvas.SetLeft(PointerTime, x.Value - PointerTime.Width / 2);
+            Canvas.SetTop(PointerTime, model.PlotArea.Bottom + 3);
         }
 
         // ---- Zoom ---------------------------------------------------------------------------------------------------------
@@ -344,6 +400,13 @@ namespace Nina.Plugin.TargetStatus.Dockables {
             }
             Place(stripsGrip, strips);
             Place(betweenGrip, between);
+            // The scroll bar runs beside the lanes only.
+            if (drawn && model.Axes.FirstOrDefault(a => a.Key == "lane") is { } lanes) {
+                double top = Math.Min(lanes.ScreenMin.Y, lanes.ScreenMax.Y);
+                LaneBar.Margin = new Thickness(2, top, 0, 0);
+                LaneBar.Height = Math.Max(0, Math.Max(lanes.ScreenMin.Y, lanes.ScreenMax.Y) - top);
+            }
+            PlacePointer();
         }
 
         private static List<LegendItem> LegendFor(SessionNight night, ChartColors colors, bool showPlan, bool showMoon, bool showHumidity) {

@@ -209,7 +209,16 @@ namespace Nina.Plugin.TargetStatus.Tests {
             // Window bars, not the twilight shading, which has no top or bottom.
             var bars = strip.Annotations.OfType<RectangleAnnotation>().Where(r => r.MaximumY < 10 && r.MaximumY - r.MinimumY > 0.5).ToList();
             Assert.Equal(3, bars.Count); // A one window, B two (its transit is too high)
-            Assert.Equal(AltitudeSkyChart.StripBottom + 2 * AltitudeSkyChart.RowHeight, AltitudeSkyChart.StripHeight(2));
+            Assert.Equal(2 * AltitudeSkyChart.RowHeight, AltitudeSkyChart.StripHeight(2));
+
+            // The time axis is a chart of its own, which stays put while the rows scroll.
+            var axis = AltitudeSkyChart.BuildStripAxis(sky, Dark);
+            ((IPlotModel)axis).Update(true);
+            Assert.Null(axis.GetLastPlotException());
+            Assert.False(strip.Axes.OfType<DateTimeAxis>().Single().IsAxisVisible);
+            Assert.True(axis.Axes.OfType<DateTimeAxis>().Single().IsAxisVisible);
+            Assert.Equal(strip.PlotMargins.Left, axis.PlotMargins.Left);
+            Assert.Equal(strip.PlotMargins.Right, axis.PlotMargins.Right);
 
             // No "Now" line: a line follows the pointer instead, hidden until it moves over the chart.
             var cursor = Assert.Single(strip.Annotations.OfType<LineAnnotation>(), a => Equals(a.Tag, "cursor"));
@@ -272,6 +281,19 @@ namespace Nina.Plugin.TargetStatus.Tests {
             vm.ClearPins();
             Assert.False(vm.HasPins);
             Assert.All(vm.Rows, r => Assert.False(r.IsPinned));
+        }
+
+        [Theory]
+        [InlineData(2)]   // before noon the tab opens on yesterday's evening
+        [InlineData(15)]
+        public void ViewModel_TonightGoesToTodaysDate(int hour) {
+            var today = Evening.AddDays(1);
+            var vm = new AltitudeSkyViewModel(() => null, null, null, Moon, (_, _) => -30, () => today.AddHours(hour));
+            vm.TonightCommand.Execute(null);
+            Assert.Equal(today, vm.Evening);
+            vm.NextCommand.Execute(null);
+            vm.TonightCommand.Execute(null);
+            Assert.Equal(today, vm.Evening);
         }
 
         [Fact]

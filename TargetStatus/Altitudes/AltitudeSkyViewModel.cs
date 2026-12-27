@@ -47,9 +47,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             this.sunAltitude = sunAltitude;
             this.siderealTime = siderealTime;
             this.now = now ?? (() => DateTime.Now);
-            evening = Tonight();
+            evening = CurrentNight();
 
-            TonightCommand = new RelayCommand(() => Evening = Tonight());
+            TonightCommand = new RelayCommand(() => Evening = this.now().Date); // today's date, also before noon
             PreviousCommand = new RelayCommand(() => Evening = Evening.AddDays(-1));
             NextCommand = new RelayCommand(() => Evening = Evening.AddDays(1));
             RefreshCommand = new AsyncRelayCommand(ComputeAsync);
@@ -104,8 +104,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             _ => null,
         };
 
-        /// <summary>The evening the night starts on: yesterday's until noon.</summary>
-        private DateTime Tonight() {
+        /// <summary>The evening the tab opens on, that of the night under way: yesterday's until noon.</summary>
+        private DateTime CurrentNight() {
             var t = now();
             return (t.Hour < 12 ? t.AddDays(-1) : t).Date;
         }

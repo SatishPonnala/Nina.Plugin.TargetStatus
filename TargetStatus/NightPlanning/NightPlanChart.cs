@@ -459,6 +459,8 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             }
 
             public override TrackerHitResult GetNearestPoint(ScreenPoint point, bool interpolate) {
+                // Lanes scrolled out of view reach on under the strips below: not hovered there.
+                if (point.Y < Math.Min(YAxis.ScreenMin.Y, YAxis.ScreenMax.Y) || point.Y > Math.Max(YAxis.ScreenMin.Y, YAxis.ScreenMax.Y)) { return null; }
                 var hit = base.GetNearestPoint(point, interpolate) ?? StripNear(point);
                 if (hit?.Item is RectangleBarItem item) {
                     if (tips.TryGetValue(item, out var tip)) { hit.Text = tip; }

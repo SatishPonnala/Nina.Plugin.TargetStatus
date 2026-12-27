@@ -273,6 +273,21 @@ namespace Nina.Plugin.TargetStatus.Tests {
         }
 
         [Fact]
+        public void Chart_LanesThatDontFit_ScrollAtFullSize_AndTheRestStays() {
+            // All five lanes fit: nothing to scroll, whatever is asked.
+            var fits = SessionChart.LaneView(5, 5 * SessionChart.LanePixels);
+            Assert.Equal(fits.All, fits.Visible);
+            Assert.Equal(SessionChart.LaneRange(fits, 0), SessionChart.LaneRange(fits, 3));
+            // Twelve in the room of four: four on show, each its full size, and the last one can be reached.
+            var many = SessionChart.LaneView(12, 4 * SessionChart.LanePixels);
+            Assert.Equal(4, many.Visible, 6);
+            var (top, bottom) = SessionChart.LaneRange(many, 2);
+            Assert.Equal(4, bottom - top, 6);
+            Assert.Equal(SessionChart.LaneRange(many, 0).Minimum + 2, top, 6);
+            Assert.True(SessionChart.LaneRange(many, 99).Maximum > 11.5);
+        }
+
+        [Fact]
         public void Chart_StripHeights_FollowTheirSplitters_WithinLimits() {
             var (rh, hfr) = SessionChart.StripShares(556, hfr: true, rh: true, hfrPixels: 150, rhPixels: 50);
             Assert.Equal((0.1, 0.3), (Math.Round(rh, 6), Math.Round(hfr, 6)));

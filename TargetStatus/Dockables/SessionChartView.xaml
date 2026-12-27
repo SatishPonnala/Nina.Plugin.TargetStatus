@@ -11,7 +11,7 @@
         <!-- The details in a popup beside the pointer (it can extend past the panel); OxyPlot only draws the time line. -->
         <ControlTemplate x:Key="Tracker">
             <Grid>
-                <oxy:TrackerControl Position="{Binding Position}" LineExtents="{Binding PlotModel.PlotArea}" HorizontalLineVisibility="Collapsed"
+                <oxy:TrackerControl Position="{Binding Position}" LineExtents="{Binding PlotModel.PlotArea}" HorizontalLineVisibility="Collapsed" VerticalLineVisibility="Collapsed"
                                     BorderThickness="0" Background="Transparent" LineStroke="{DynamicResource PrimaryBrush}" ShowPointer="False" />
                 <Popup IsOpen="True" Placement="Relative" AllowsTransparency="True" IsHitTestVisible="False" Focusable="False" Unloaded="TrackerPopup_Unloaded"
                        HorizontalOffset="{Binding Position.X, Converter={x:Static local:AltitudeChartView.Beside}}"
@@ -234,14 +234,25 @@
         </TextBlock>
         </StackPanel>
 
-        <!-- Fills the panel; scrolls instead of squeezing many lanes. -->
+        <!-- Fills the panel. Many lanes scroll inside the chart, so the strips and the time axis stay in view; only a very short
+             panel scrolls the whole chart. -->
         <!-- Chart and legend together: a few lanes leave the room below the legend, not between the bars. -->
         <ScrollViewer x:Name="Scroller" Grid.Row="2" Grid.RowSpan="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <StackPanel>
                 <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <oxy:PlotView x:Name="Chart" Background="Transparent" Height="200" DefaultTrackerTemplate="{StaticResource Tracker}" />
                     <!-- Splitter grips between the lanes and the strips, and between the HFR and humidity strips: drag to resize. No background: only the grips catch the mouse. -->
                     <Canvas x:Name="Grips" />
+                    <!-- The line under the pointer, with its time on the time axis. -->
+                    <Canvas IsHitTestVisible="False">
+                        <Rectangle x:Name="PointerLine" Width="1" Opacity="0.6" Fill="{DynamicResource PrimaryBrush}" Visibility="Hidden" SnapsToDevicePixels="True" />
+                        <Border x:Name="PointerTime" Width="42" Padding="0,1" CornerRadius="2" Background="{DynamicResource PrimaryBrush}" Visibility="Hidden">
+                            <TextBlock HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BackgroundBrush}" />
+                        </Border>
+                    </Canvas>
+                    <ScrollBar x:Name="LaneBar" Grid.Column="1" Orientation="Vertical" VerticalAlignment="Top" SmallChange="0.5" Visibility="Collapsed"
+                               ToolTip="Scroll the lanes (or Shift+wheel over the chart)" />
                 </Grid>
                 <ItemsControl x:Name="Legend" Margin="2,6,2,0" Style="{StaticResource LegendStyle}" />
             </StackPanel>

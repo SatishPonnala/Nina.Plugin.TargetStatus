@@ -14,7 +14,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
     /// <summary>
     /// The plugin's real Options page (the Night Plan and Target Altitudes tabs) with a made-up night: <c>--night-plan</c>.
     /// <c>--tab n</c> opens a tab (0 Night Plan, 1 Target Altitudes, 2 Session Timeline), <c>--pin 2,5</c> pins those targets
-    /// on the Target Altitudes tab, and <c>--png file</c> saves a picture of the page and exits.
+    /// on the Target Altitudes tab, <c>--targets 40</c> fills that tab with that many, <c>--at 22:30</c> shows its pointer line there,
+    /// and <c>--png file</c> saves a picture of the page and exits.
     /// </summary>
     public sealed class NightPlanPreviewWindow : Window {
         /// <summary>What the Options template binds to.</summary>
@@ -23,7 +24,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
         public NightPlanViewModel ViewModel { get; }
         public AltitudeSkyViewModel Altitudes { get; }
 
-        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null) : this() {
+        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null) : this() {
+            targetCount = targets;
             Loaded += async (_, _) => {
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
                 if (Find<TabControl>(this) is { } tabs && tab > 0 && tab < tabs.Items.Count) { tabs.SelectedIndex = tab; }
@@ -32,6 +34,10 @@ namespace Nina.Plugin.TargetStatus.Preview {
                     foreach (var pin in (pins ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) {
                         if (int.TryParse(pin, out int n) && n > 0 && n <= Altitudes.Rows.Count) { Altitudes.Toggle(Altitudes.Rows[n - 1]); }
                     }
+                }
+                if (at is { } time && Find<AltitudeSkyView>(this) is { } view) {
+                    await Task.Delay(1500);
+                    view.ShowTime(Altitudes.Evening + time + TimeSpan.FromDays(time.Hours < 12 ? 1 : 0));
                 }
                 if (png != null) {
                     await Task.Delay(500);
@@ -67,7 +73,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
             ViewModel = new NightPlanViewModel(new SampleSource(), new TwilightCalculator(Sky), Profiles, moonCalculator: new MoonCalculator(MoonAltitude, MoonPhase),
                 targetAltitude: new TargetAltitude(Positions, (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                     (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15)));
-            Altitudes = new AltitudeSkyViewModel(() => new AltitudeSource("Gaps", new ObserverSite(31.5, -99.4, 600), az => az is > 60 and < 130 ? 22 : 8, SkyTargets),
+            Altitudes = new AltitudeSkyViewModel(() => new AltitudeSource("Gaps", new ObserverSite(31.5, -99.4, 600), az => az is > 60 and < 130 ? 22 : 8, Targets()),
                 new TwilightCalculator(Sky), new MoonCalculator(MoonAltitude, MoonPhase), (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15),
                 (t, _) => SunAltitude(t), siderealTime: (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                 filterRules: _ => new PreviewRules());
@@ -98,6 +104,14 @@ namespace Nina.Plugin.TargetStatus.Preview {
         private static FilterPlan[] Plans(params (string Filter, TwilightLevel Twilight, double Moon)[] plans) => plans.Select(p => new FilterPlan(p.Filter, p.Filter) {
             Label = p.Filter, Twilight = p.Twilight, MoonAvoidance = p.Moon > 0, MoonSeparation = p.Moon, MoonWidth = 7,
         }).ToArray();
+
+        private int targetCount;
+        /// <summary>The sample targets, repeated around the sky for a longer list.</summary>
+        private IReadOnlyList<SkyTarget> Targets() => targetCount <= 0 ? SkyTargets : Enumerable.Range(0, targetCount).Select(i => {
+            var t = SkyTargets[i % SkyTargets.Count];
+            int copy = i / SkyTargets.Count;
+            return copy == 0 ? t : t with { Name = $"{t.Name} {copy + 1}", RaHours = (t.RaHours + 1.7 * copy) % 24 };
+        }).ToList();
 
         private static readonly IReadOnlyList<SkyTarget> SkyTargets = new[] {
             new SkyTarget("NGC 7380 Wizard Nebula", "Wizard nebula", 22.79, 58.1) { MinAltitude = 30,

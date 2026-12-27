@@ -18,6 +18,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         private readonly PageTabTitle tabTitle = new();
         private AltitudeSkyViewModel vm;
+        private ScrollViewer page;   // NINA's, around the plugin's page
+        private DateTime? pointer;   // the time under the pointer
 
         // Follow NINA's theme: a changed brush redraws the charts.
         private static DependencyProperty Themed(string name) =>
@@ -68,8 +70,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             Chart.Controller = controller;
             Chart.PreviewMouseLeftButtonDown += Chart_Click;
             // One vertical line follows the pointer through both charts, which share the time axis.
-            Chart.MouseMove += (_, e) => Track(Chart, e);
-            Chart.MouseLeave += (_, _) => Track(null, null);
+            // Previewed: the chart may keep the mouse's moves to itself while it shows a tooltip.
+            Chart.PreviewMouseMove += (_, e) => Track(Chart, e);
+            Chart.AddHandler(MouseLeaveEvent, new MouseEventHandler((_, _) => Track(null, null)), handledEventsToo: true);
             Strip.MouseMove += (_, e) => Track(Strip, e);
             Strip.MouseLeave += (_, _) => Track(null, null);
             Chart.SizeChanged += (_, e) => { if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 1) { Draw(); } };
@@ -80,7 +83,15 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             Strip.MouseMove += Strip_MouseMove;
             Strip.MouseLeave += (_, _) => { if (vm != null) { vm.Hovered = null; } };
             Strip.PreviewMouseLeftButtonDown += Strip_Click;
-            foreach (var element in new UIElement[] { Chart, Strip, Names, Windows }) { element.PreviewMouseWheel += OnWheel; }
+            Chart.PreviewMouseWheel += OnWheel;
+            StripAxis.Controller = strip;
+            // The rows scroll together, in their own area.
+            RowBar.ValueChanged += (_, e) => { foreach (var s in RowScrollers) { s.ScrollToVerticalOffset(e.NewValue); } };
+            StripScroller.ScrollChanged += (_, _) => UpdateRowBar();
+            foreach (var element in RowScrollers.Append<UIElement>(RowBar)) { element.PreviewMouseWheel += Rows_Wheel; }
+            // A click focuses a chart, and WPF would then scroll the page and the rows to its top.
+            Body.RequestBringIntoView += (_, e) => e.Handled = true;
+            LayoutUpdated += (_, _) => FitPage();
             // On the lists themselves, not through the item style: each click and hover finds its row from where it landed.
             foreach (var list in new[] { Names, Windows }) {
                 list.PreviewMouseLeftButtonDown += Row_Click;
@@ -89,6 +100,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
             DataContextChanged += (_, e) => Attach(IsLoaded ? e.NewValue as AltitudeSkyViewModel : null);
             Loaded += (_, _) => Attach(DataContext as AltitudeSkyViewModel);
+            Loaded += (_, _) => { page = FindPage(); FitPage(); };
+            Unloaded += (_, _) => page = null;
             Loaded += (_, _) => tabTitle.Apply(this);
             Unloaded += (_, _) => tabTitle.Restore();
             Unloaded += (_, _) => Attach(null); // the view model outlives the page
@@ -124,8 +137,12 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 double width = Chart.ActualWidth > 0 ? Chart.ActualWidth : 700;
                 Chart.Model = AltitudeSkyChart.BuildMain(sky, rows, vm.Hovered, colors, vm.ShowMoon, width, Chart.Height);
                 var lines = vm.Lines;
-                Strip.Height = AltitudeSkyChart.StripHeight(lines.Count);
+                Strip.Height = Names.Height = Windows.Height = AltitudeSkyChart.StripHeight(lines.Count);
                 Strip.Model = AltitudeSkyChart.BuildStrip(sky, lines, vm.Hovered, colors);
+                StripAxis.Model = AltitudeSkyChart.BuildStripAxis(sky, colors);
+                // New charts start without the pointer line.
+                AltitudeSkyChart.MoveCursor(Chart.Model, pointer);
+                AltitudeSkyChart.MoveCursor(Strip.Model, pointer);
                 Names.SelectedItem = Windows.SelectedItem = vm.Hovered;
                 Legend.ItemsSource = LegendItems(colors, vm.ShowMoon && sky.Moon != null, rows.Any(r => r.HasFilters));
             } catch (Exception ex) {
@@ -185,9 +202,91 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 var p = e.GetPosition(over);
                 time = AltitudeSkyChart.TimeAt(over.ActualModel, p.X, p.Y);
             }
+            ShowTime(time);
+        }
+
+        internal void ShowTime(DateTime? time) {
+            pointer = time;
             AltitudeSkyChart.MoveCursor(Chart.ActualModel, time);
             AltitudeSkyChart.MoveCursor(Strip.ActualModel, time);
+            // Both charts have the same width and margins, so the time is at the same place on both axes.
+            double? x = time is { } t ? AltitudeSkyChart.XAt(Chart.ActualModel, t) : null;
+            foreach (var tag in new[] { ChartTime, StripTime }) {
+                tag.Visibility = x == null ? Visibility.Hidden : Visibility.Visible;
+                if (x is not { } at) { continue; }
+                ((TextBlock)tag.Child).Text = $"{time:HH:mm}";
+                Canvas.SetLeft(tag, at - tag.Width / 2);
+            }
         }
+
+        #region Fitting NINA's page
+
+        private const double MinRowsHeight = 6 * AltitudeSkyChart.RowHeight;
+
+        private ScrollViewer[] RowScrollers => new[] { NamesScroller, StripScroller, WindowsScroller };
+
+        /// <summary>The scrolling area the plugin's page is in: the shortest one around it, as one inside another may grow with its content.</summary>
+        private ScrollViewer FindPage() {
+            ScrollViewer found = null;
+            for (var d = VisualTreeHelper.GetParent(this); d != null; d = VisualTreeHelper.GetParent(d)) {
+                if (d is ScrollViewer s && s.ActualHeight > 0 && (found == null || s.ActualHeight < found.ActualHeight)) { found = s; }
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Sizes the chart and the rows so that everything from the controls to the strip's time axis fits the page's visible height.
+        /// Runs after every layout, and changes nothing once it fits.
+        /// </summary>
+        private void FitPage() {
+            if (page == null || !IsVisible || !Body.IsVisible) { return; }
+            double visible = page.CanContentScroll ? page.ActualHeight : page.ViewportHeight;
+            if (visible <= 0) { return; }
+            double chart = Math.Round(Math.Clamp(visible * 0.4, 200, 300));
+            if (Chart.Height != chart) { Chart.Height = chart; Draw(); return; } // the next layout fits the rows
+            double room = visible - StripScroller.TranslatePoint(new Point(), this).Y - AltitudeSkyChart.AxisHeight - 4;
+            double rows = Math.Max(MinRowsHeight, Math.Floor(room / AltitudeSkyChart.RowHeight) * AltitudeSkyChart.RowHeight);
+            if (StripScroller.MaxHeight == rows) { return; }
+            foreach (var s in RowScrollers) { s.MaxHeight = rows; }
+        }
+
+        private void UpdateRowBar() {
+            RowBar.Maximum = StripScroller.ScrollableHeight;
+            RowBar.ViewportSize = RowBar.LargeChange = Math.Max(1, StripScroller.ViewportHeight);
+            RowBar.Visibility = StripScroller.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Hidden; // hidden keeps its width, so the charts don't jump
+        }
+
+        /// <summary>
+        /// The wheel over the rows first brings the charts fully into view, then scrolls the rows, and stops at their ends rather than
+        /// scroll the chart away. When all the rows fit, it scrolls the page as anywhere else.
+        /// </summary>
+        private void Rows_Wheel(object sender, MouseWheelEventArgs e) {
+            if (StripScroller.ScrollableHeight <= 0) { OnWheel(sender, e); return; }
+            e.Handled = true;
+            double step = -e.Delta / 120.0 * 3 * AltitudeSkyChart.RowHeight;
+            if (page is { CanContentScroll: false }) {
+                double hidden = step > 0 ? StripAxis.TranslatePoint(new Point(0, StripAxis.ActualHeight), page).Y - page.ViewportHeight - page.Padding.Top
+                                         : Chart.TranslatePoint(new Point(), page).Y - page.Padding.Top;
+                if (step > 0 ? hidden > 1 : hidden < -1) {
+                    page.ScrollToVerticalOffset(page.VerticalOffset + (step > 0 ? Math.Min(step, hidden) : Math.Max(step, hidden)));
+                    return;
+                }
+            }
+            RowBar.Value = Math.Clamp(RowBar.Value + step, 0, RowBar.Maximum);
+        }
+
+        /// <summary>Scrolls the rows as little as needed to show a target's.</summary>
+        private void ShowRow(AltitudeRow row) {
+            int i = vm.Lines.ToList().IndexOf(row);
+            if (i < 0) { return; }
+            double top = i * AltitudeSkyChart.RowHeight, bottom = top + AltitudeSkyChart.RowHeight;
+            if (top < RowBar.Value) { RowBar.Value = top; }
+            else if (bottom > RowBar.Value + StripScroller.ViewportHeight) {
+                Dispatcher.InvokeAsync(() => RowBar.Value = Math.Min(RowBar.Maximum, bottom - StripScroller.ViewportHeight), System.Windows.Threading.DispatcherPriority.Loaded); // after the rows it opened are laid out
+            }
+        }
+
+        #endregion
 
         private void Strip_MouseMove(object sender, MouseEventArgs e) {
             if (vm != null) { vm.Hovered = RowAtStrip(e); }
@@ -199,7 +298,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private void Chart_Click(object sender, MouseButtonEventArgs e) {
             if (vm == null || Chart.ActualModel is not { } model) { return; }
             var p = e.GetPosition(Chart);
-            vm.Toggle(model.GetSeriesFromPoint(new ScreenPoint(p.X, p.Y), 10)?.Tag as AltitudeRow);
+            if (model.GetSeriesFromPoint(new ScreenPoint(p.X, p.Y), 10)?.Tag is not AltitudeRow row) { return; }
+            vm.Toggle(row);
+            if (row.IsPinned) { ShowRow(row); }
         }
 
         /// <summary>A line's target: itself, or the target a filter sub-row belongs to.</summary>

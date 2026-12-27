@@ -21,7 +21,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 var span = Arg("--zoom")?.Split('-');
                 (TimeSpan, TimeSpan)? zoom = span?.Length == 2 && TimeSpan.TryParse(span[0], System.Globalization.CultureInfo.InvariantCulture, out var z0)
                                              && TimeSpan.TryParse(span[1], System.Globalization.CultureInfo.InvariantCulture, out var z1) ? (z0, z1) : null;
-                new SessionSimulatorWindow(theme, scenario, at, Arg("--png"), settings ? Arg("--png") : null, zoom).Show();
+                new SessionSimulatorWindow(theme, scenario, at, Arg("--png"), settings ? Arg("--png") : null, zoom,
+                    TimeSpan.TryParse(Arg("--pointer"), System.Globalization.CultureInfo.InvariantCulture, out var pt) ? pt : null).Show();
                 base.OnStartup(e);
                 return;
             }
@@ -34,7 +35,9 @@ namespace Nina.Plugin.TargetStatus.Preview {
                     Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"pack://application:,,,/NINA.WPF.Base;component/Resources/Styles/{style}.xaml") });
                 }
                 string Value(string name) => Array.IndexOf(e.Args, name) is int i && i >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null;
-                new NightPlanPreviewWindow(int.TryParse(Value("--tab"), out int tab) ? tab : 0, Value("--pin"), Value("--png")).Show();
+                new NightPlanPreviewWindow(int.TryParse(Value("--tab"), out int tab) ? tab : 0, Value("--pin"), Value("--png"),
+                    int.TryParse(Value("--targets"), out int count) ? count : 0,
+                    TimeSpan.TryParse(Value("--at"), System.Globalization.CultureInfo.InvariantCulture, out var time) ? time : null).Show();
             } else {
                 new MainWindow().Show();
             }
