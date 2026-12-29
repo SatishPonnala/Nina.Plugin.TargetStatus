@@ -168,7 +168,7 @@
 
                         <!-- Power box -->
                         <TextBlock Style="{StaticResource SubHeading}" Text="Power box, read separately (optional)" />
-                        <TextBlock Style="{StaticResource Note}" Text="Only if the power box isn't NINA's Weather device. Drawn as a dashed line. If its driver is the Weather device after all, it is read once, there." />
+                        <TextBlock Style="{StaticResource Note}" Text="Only if the power box isn't NINA's Weather device. Drawn as a violet line. If its driver is the Weather device after all, it is read once, there." />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

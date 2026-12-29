@@ -115,9 +115,10 @@ anything done in daylight beyond that is cut off.
   keeps the part of the night that already ended. A TS 5.11 preview saves nothing to TS's database, but it does reset TS's
   in-memory dither state and can advance its in-memory filter rotation; the limits above keep that small. TS before 5.9.6
   (NINA 3.2) or 5.10.4 (NINA 3.3) also saved the advanced filter cadence to the database.
-- **HFR** (the **HFR** button): each frame's HFR under the lanes, in its filter's colour, to spot focus drift and cloud.
+- **HFR** (the **HFR** button): each frame's HFR under the lanes, as a line per filter in its colour, to spot focus drift and cloud.
+  A line breaks where imaging stopped for more than 30 minutes; a frame on its own is a dot. Hover a line for the frame's details.
 - **Humidity** (the **RH** button): a strip at the bottom with the night's relative humidity from NINA's Weather device
-  (solid blue), and a dashed line for a power box read separately, if set. Hover a line for the reading's time,
+  (blue line), and a violet line for a power box read separately, if set. Hover a line for the reading's time,
   humidity, temperature, dew point and how far the temperature is above it (worked out from temperature and humidity when the device gives no dew point), and
   whatever else the device reports: cloud cover, sky temperature, sky quality, wind, rain, pressure. The
   **Humidity** figure shows the latest reading (the night's range for an earlier night); its tooltip gives each

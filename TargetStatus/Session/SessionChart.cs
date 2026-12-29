@@ -308,8 +308,7 @@ namespace Nina.Plugin.TargetStatus.Session {
         private static void AddHumidity(PlotModel model, SessionNight n) {
             for (int i = 0; i < n.Humidity.Count; i++) {
                 var line = n.Humidity[i];
-                var series = new HumiditySeries { XAxisKey = "time", YAxisKey = "rh", Color = HumidityColor(line.Source, i), StrokeThickness = 1.6,
-                                                  LineStyle = i > 0 ? LineStyle.Dash : LineStyle.Solid };
+                var series = new HumiditySeries { XAxisKey = "time", YAxisKey = "rh", Color = HumidityColor(line.Source, i), StrokeThickness = 1.6 };
                 foreach (var p in line.Points) {
                     if (p.BreakBefore) { series.Add(DataPoint.Undefined, null); }
                     series.Add(new DataPoint(X(p.Time), p.Humidity), p.Tip);
@@ -318,14 +317,32 @@ namespace Nina.Plugin.TargetStatus.Session {
             }
         }
 
-        /// <summary>One dot per frame at its middle, in its filter's colour.</summary>
+        /// <summary>Imaging stopped when no frame came for this long, or for three of the night's usual steps: the HFR lines break there.</summary>
+        private static readonly TimeSpan HfrHole = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// A line per filter, in its colour, through its frames' middles. Other filters' frames in between don't break it, only a
+        /// stop in imaging does. A frame with no neighbour to join gets a dot, as a line can't show it.
+        /// </summary>
         private static void AddHfr(PlotModel model, SessionNight n) {
-            foreach (var g in n.Hfr.GroupBy(h => h.Filter ?? "", StringComparer.OrdinalIgnoreCase)) {
-                var dots = new HfrSeries {
-                    XAxisKey = "time", YAxisKey = "hfr", MarkerType = MarkerType.Circle, MarkerSize = 2.5, MarkerFill = FilterColors.For(g.Key), MarkerStrokeThickness = 0,
-                };
-                foreach (var p in g) { dots.Points.Add(new ScatterPoint(X(p.Time), p.Hfr) { Tag = p.Tip }); }
-                model.Series.Add(dots);
+            var frames = n.Hfr.OrderBy(h => h.Time).ToList();
+            var steps = frames.Zip(frames.Skip(1), (a, b) => b.Time - a.Time).OrderBy(d => d).ToList();
+            var hole = steps.Count == 0 ? HfrHole : TimeSpan.FromTicks(Math.Max(HfrHole.Ticks, steps[steps.Count / 2].Ticks * 3));
+            int stretch = 0;
+            var placed = frames.Select((f, i) => (Frame: f, Stretch: i > 0 && f.Time - frames[i - 1].Time > hole ? ++stretch : stretch)).ToList();
+
+            foreach (var filter in placed.GroupBy(p => p.Frame.Filter ?? "", StringComparer.OrdinalIgnoreCase)) {
+                var color = FilterColors.For(filter.Key);
+                var line = new HfrSeries { XAxisKey = "time", YAxisKey = "hfr", Color = color, StrokeThickness = 1.6 };
+                var lone = new HfrSeries { XAxisKey = "time", YAxisKey = "hfr", Color = color, LineStyle = LineStyle.None,
+                                           MarkerType = MarkerType.Circle, MarkerSize = 2.5, MarkerFill = color, MarkerStrokeThickness = 0 };
+                foreach (var run in filter.GroupBy(p => p.Stretch).Select(g => g.Select(p => p.Frame).ToList())) {
+                    var series = run.Count > 1 ? line : lone;
+                    if (series == line && line.Points.Count > 0) { line.Add(DataPoint.Undefined, null); }
+                    foreach (var p in run) { series.Add(new DataPoint(X(p.Time), p.Hfr), p.Tip); }
+                }
+                if (line.Points.Count > 0) { model.Series.Add(line); }
+                if (lone.Points.Count > 0) { model.Series.Add(lone); }
             }
         }
 
@@ -429,7 +446,10 @@ namespace Nina.Plugin.TargetStatus.Session {
         }
 
         /// <summary>A humidity line whose tooltip is the nearest reading's: humidity, temperature, dew point.</summary>
-        internal sealed class HumiditySeries : LineSeries {
+        internal sealed class HumiditySeries : TipLineSeries { }
+
+        /// <summary>A line whose tooltip is its nearest point's own text.</summary>
+        internal abstract class TipLineSeries : LineSeries {
             private readonly List<string> tips = new();
 
             public void Add(DataPoint p, string tip) {
@@ -444,13 +464,7 @@ namespace Nina.Plugin.TargetStatus.Session {
             }
         }
 
-        /// <summary>Dots whose tooltip is their frame's.</summary>
-        private sealed class HfrSeries : ScatterSeries {
-            public override TrackerHitResult GetNearestPoint(ScreenPoint point, bool interpolate) {
-                var hit = base.GetNearestPoint(point, false);
-                if (hit?.Item is ScatterPoint p && p.Tag is string tip) { hit.Text = tip; }
-                return hit;
-            }
-        }
+        /// <summary>A filter's HFR line whose tooltip is the nearest frame's.</summary>
+        internal sealed class HfrSeries : TipLineSeries { }
     }
 }

@@ -385,6 +385,31 @@ namespace Nina.Plugin.TargetStatus.Tests {
         }
 
         [Fact]
+        public void Chart_Hfr_IsALinePerFilter_BrokenWhereImagingStopped_WithADotForALoneFrame() {
+            var log = new SessionLog { Night = Day };
+            foreach (var (at, filter, hfr) in new[] { (19.0, "L", 2.1), (19.1, "R", 2.2), (19.2, "L", 2.3), (19.3, "R", 2.4), (21.0, "L", 2.5), (21.1, "L", 2.6), (21.2, "R", 2.7) }) {
+                log.AddExposure(Frame(at, filter, 300, "M 81", hfr: hfr));
+            }
+            var n = SessionLayout.Build(log, Twilight, H(22), live: true);
+            var model = SessionChart.Build(n, Dark, showPlan: true, showHfr: true, height: 400);
+            SvgExporter.ExportToString(model, 900, 400, false);
+            Assert.Null(model.GetLastPlotException());
+
+            var series = model.Series.OfType<SessionChart.HfrSeries>().ToList();
+            var lines = series.Where(s => s.LineStyle != LineStyle.None).ToList();
+            Assert.Equal(2, lines.Count);
+            Assert.Equal(new[] { 2.1, 2.3, double.NaN, 2.5, 2.6 }, lines[0].Points.Select(p => p.Y)); // R in between doesn't break L
+            Assert.Equal(new[] { 2.2, 2.4 }, lines[1].Points.Select(p => p.Y));
+            Assert.All(lines, l => Assert.Equal(MarkerType.None, l.MarkerType));
+            var lone = Assert.Single(series, s => s.LineStyle == LineStyle.None);
+            Assert.Equal(2.7, Assert.Single(lone.Points).Y);
+
+            var hit = lines[0].GetNearestPoint(lines[0].Transform(lines[0].Points[3]), true);
+            Assert.Contains("HFR 2.50", hit.Text); // the tooltip is still the frame's, past the break
+            Assert.Contains("HFR 2.70", lone.GetNearestPoint(lone.Transform(lone.Points[0]), true).Text);
+        }
+
+        [Fact]
         public void Chart_DrawsTheMoonBehindTheBars_AboveTheHfrStrip_OnlyWhenAsked() {
             var log = new SessionLog { Night = Day };
             log.AddExposure(Frame(20));
