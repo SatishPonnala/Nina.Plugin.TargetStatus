@@ -252,7 +252,7 @@ the OxyPlot that ships with NINA.
 ## Target Altitudes
 
 Plugins → Target Status → **Target Altitudes** tab. Every target of the active profile in TS's database, whatever the state of
-the target or its project, over one night: pick the evening (◀ ▶ step a night, **Tonight** goes to today's date). Eighteen curves on one chart
+the target or its project, over one night: pick the evening in the moon calendar (◀ ▶ step a night, **Tonight** goes to today's date). Eighteen curves on one chart
 would be a tangle, so the tab draws them to stay readable:
 
 - **One altitude chart, quiet by default.** Every target is a faint hairline, for context only: no colours, no labels. The moon is
@@ -261,12 +261,27 @@ would be a tangle, so the tab draws them to stay readable:
   stroke over its imaging windows, green shading below them and its name at its peak. Pin up to six (a seventh lets the oldest
   go); click again to unpin, or **Clear pins**. A coloured dot in the list marks each pinned target, and its row in the strip is
   tinted. Pins are kept by name, so they stay through another night, another order or hiding inactive targets.
+- **Moon calendar.** Click the date, or the moon's phase above the chart, for a month with each night's moon. Click a day to go to that
+  night. Under the month are the current night's (or, while you hover over a day, that day's) phase, moon age (to about a day), moonrise and moonset with their azimuths,
+  sunrise, sunset and the start of morning and end of evening astronomical twilight. ◀ ▶ step a month, « » a year. Each moon is that of the
+  middle of the night that starts on the day. Picking a day, a click outside or Esc closes it.
+- **Drag a peak to find its date.** Every curve that peaks during the night has a dot at its peak (faint on unpinned targets). Drag it, or
+  the target's row in the strip, left for a later date or right for an earlier one: a target peaks 3 min 56 s earlier each day, so
+  an hour is about 15 days. While you drag, the date box, the moon's phase and the twilight shading follow, only that target is drawn in both charts,
+  and the pointer line stays on its peak with the time on both time axes. Its green window follows too, paler at first: moon
+  avoidance (and any minutes offset of a template's twilight) is checked in the background when the pointer rests, and the green
+  then takes its full colour. Let go and every target is worked out for the new date; the
+  dragged one is pinned, so its curve and green window stay. To go further than the chart is wide, let go
+  and drag again. Times are local clock times, so the peak jumps an hour where the clocks change. A click still pins.
 - **Hover** shows a target the same way without pinning it. The card beside the chart describes the hovered target, or the last
   one pinned: its window(s), transit time and altitude, the moon's smallest distance while it can be imaged, and the project
   rules behind the window.
 - **Window strip.** Under the chart, one row per target on the same time axis: a thin line while it is above the horizon, a green
   bar per imaging window, a tick at transit. At the right, the first window's start and the last's end, and the total length.
-  **Order** sorts by window start (default), transit, window length or name; the numbers follow.
+- **Order.** Enabled targets first, then disabled ones (switched off, or in a project that isn't active), each A to Z, is the default.
+  The others are name, project, window start, window length, transit time and highest altitude. **▲ ▼** beside the box turns the order
+  round. Targets without a window (or never up) stay last in the orders that go by one. The numbers follow the order. The first three
+  don't depend on the night, so with them the rows stay where they are when the date changes; with the others they sort again.
 - **Both charts stay in view.** When there are more rows than fit, the list, the strip and the window times scroll together in their
   own area, by the scroll bar at their right or the wheel, while the altitude chart above and the time axis below stay put. The
   area follows the height of NINA's window. The wheel over the rows first brings the charts fully into view, then scrolls the
@@ -274,7 +289,7 @@ would be a tangle, so the tab draws them to stay readable:
 - **Pointer line.** Over either chart, one vertical line follows the pointer through both, with its time on both time axes.
 - **Filters.** **+** beside a target opens a sub-row per exposure template of its enabled exposure plans, under the target in the list
   and the strip: a bar in the filter's colour (as on the Night Plan tab) for each window that filter has, after its own darkness
-  and moon avoidance, with its times at the right. **−** closes them. Pinning a target opens its filters and unpinning closes them. The target's green window
+  and moon avoidance, with its times at the right. **−** closes them. Pinning a target leaves its filters as they are. The target's green window
   is when at least one filter can be used. Hover a filter row for its rules and what holds it back most ("the moon", "too
   bright"); hover the chart for each filter's state at that moment. The card lists every filter's window.
 - **Inactive targets** (disabled, or in a draft, inactive or closed project) are dimmed, italic and dashed. **Inactive targets** hides them.
@@ -339,7 +354,7 @@ dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3
 
 `dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
 on sample nights: one with gaps, one fully booked and one with the API off. `--tab 1` opens the Target Altitudes tab on sample
-targets, `--pin 2,5` pins those targets, `--targets 40` makes a long list, `--at 22:30` shows the pointer line at that time, and `--png file.png` saves a picture of the page and exits.
+targets, `--pin 2,5` pins those targets, `--targets 40` makes a long list, `--at 22:30` shows the pointer line at that time, `--drag -90` drags the last pinned target's peak by that many minutes, `--calendar` opens the moon calendar (and `--png` then saves that), and `--png file.png` saves a picture of the page and exits.
 
 `dotnet run --project tools -c Release -- --session` opens the **Session Timeline simulator** (also from the main preview
 window: Preview controls → *Open the Session Timeline simulator…*). It is the plugin's real panel fed by a simulated night,

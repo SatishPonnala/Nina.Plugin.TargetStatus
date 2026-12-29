@@ -6,10 +6,12 @@ using System.Linq;
 
 namespace Nina.Plugin.TargetStatus.Altitudes {
 
-    public enum AltitudeSort { WindowStart, Transit, WindowLength, Name }
+    public enum AltitudeSort { Status, Name, Project, WindowStart, WindowLength, Transit, Altitude }
 
-    /// <summary>A sort order for the list, with its label.</summary>
-    public sealed record SortChoice(AltitudeSort Sort, string Label) {
+    /// <summary>A sort order for the list, with its label and what each direction puts first.</summary>
+    public sealed record SortChoice(AltitudeSort Sort, string Label, string Ascending, string Descending) {
+        /// <summary>The direction it starts in when chosen.</summary>
+        public bool StartsDescending { get; init; }
         public override string ToString() => Label;
     }
 
@@ -89,18 +91,30 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public string ToolTip => string.Join("\n", new[] { $"{Number}  {Name}", Subtitle, TransitText, WindowsDetail, MoonText, RulesText,
                                                              HasFilters ? "Filters:\n" + FiltersDetail : null }.Where(s => s != null));
 
-        /// <summary>Numbered rows in the chosen order, without inactive targets unless asked for.</summary>
-        public static List<AltitudeRow> Build(IEnumerable<TargetNight> nights, AltitudeSort sort, bool includeInactive) {
+        /// <summary>
+        /// Numbered rows in the chosen order, without inactive targets unless asked for. The direction turns the chosen order round;
+        /// ties are always by name, A to Z, and targets an order has nothing to go by for (no window, never up) come last either way.
+        /// Status, name and project don't depend on the night, so with them the rows stay put from one date to another.
+        /// </summary>
+        public static List<AltitudeRow> Build(IEnumerable<TargetNight> nights, AltitudeSort sort, bool includeInactive, bool descending = false) {
             var shown = nights.Where(n => includeInactive || n.Target.IsActive);
-            // Never-up targets last whatever the order; ties by name.
-            var ordered = (sort switch {
-                AltitudeSort.Transit => shown.OrderBy(n => n.EverUp ? 0 : 1).ThenBy(n => n.Highest?.Time ?? DateTime.MaxValue),
-                AltitudeSort.WindowLength => shown.OrderBy(n => n.EverUp ? 0 : 1).ThenByDescending(n => n.WindowTime).ThenBy(n => n.Highest?.Time ?? DateTime.MaxValue),
-                AltitudeSort.Name => shown.OrderBy(n => n.EverUp ? 0 : 1).ThenBy(n => n.Target.Name, StringComparer.CurrentCultureIgnoreCase),
-                _ => shown.OrderBy(n => n.HasWindow ? 0 : n.EverUp ? 1 : 2).ThenBy(n => n.Usable.FirstOrDefault()?.Start ?? DateTime.MaxValue)
-                          .ThenBy(n => n.Highest?.Time ?? DateTime.MaxValue),
-            }).ThenBy(n => n.Target.Name, StringComparer.CurrentCultureIgnoreCase);
-            return ordered.Select((n, i) => new AltitudeRow(i + 1, n)).ToList();
+            var text = StringComparer.CurrentCultureIgnoreCase;
+            IOrderedEnumerable<TargetNight> By<T>(Func<TargetNight, int> last, Func<TargetNight, T> key, IComparer<T> comparer = null) {
+                var groups = shown.OrderBy(last);
+                return descending ? groups.ThenByDescending(key, comparer) : groups.ThenBy(key, comparer);
+            }
+            int Up(TargetNight n) => n.EverUp ? 0 : 1;
+            int Window(TargetNight n) => n.HasWindow ? 0 : n.EverUp ? 1 : 2;
+            var ordered = sort switch {
+                AltitudeSort.Status => By(_ => 0, n => n.Target.IsActive ? 0 : 1),
+                AltitudeSort.Name => By(_ => 0, n => n.Target.Name, text),
+                AltitudeSort.Project => By(_ => 0, n => n.Target.Project, text),
+                AltitudeSort.WindowLength => By(Window, n => n.WindowTime),
+                AltitudeSort.Transit => By(Up, n => n.Highest?.Time ?? DateTime.MaxValue),
+                AltitudeSort.Altitude => By(Up, n => n.Highest?.Altitude ?? 0),
+                _ => By(Window, n => n.Usable.FirstOrDefault()?.Start ?? DateTime.MaxValue),
+            };
+            return ordered.ThenBy(n => n.Target.Name, text).Select((n, i) => new AltitudeRow(i + 1, n)).ToList();
         }
     }
 

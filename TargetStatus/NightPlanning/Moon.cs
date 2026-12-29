@@ -52,10 +52,16 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
 
         public MoonNight Night(DateTime from, DateTime to, ObserverSite site) {
             var track = SkyTrack.Of(from, to, t => altitude(t, site), Horizon);
-            var (illumination, waxing) = phase(from + (to - from) / 2, site);
+            var at = Phase(from + (to - from) / 2, site);
             return new MoonNight {
-                Illumination = Math.Clamp(illumination, 0, 1), Waxing = waxing, Southern = site.Latitude < 0, Track = track.Points, Rise = track.Rise, Set = track.Set,
+                Illumination = at.Illumination, Waxing = at.Waxing, Southern = at.Southern, Track = track.Points, Rise = track.Rise, Set = track.Set,
             };
+        }
+
+        /// <summary>Only the phase at a moment, without the altitudes, which take far longer.</summary>
+        public MoonNight Phase(DateTime time, ObserverSite site) {
+            var (illumination, waxing) = phase(time, site);
+            return new MoonNight { Illumination = Math.Clamp(illumination, 0, 1), Waxing = waxing, Southern = site.Latitude < 0 };
         }
     }
 }

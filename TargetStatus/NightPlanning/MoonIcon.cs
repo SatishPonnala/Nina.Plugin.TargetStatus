@@ -11,6 +11,12 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
 
         public MoonNight Moon { get => (MoonNight)GetValue(MoonProperty); set => SetValue(MoonProperty, value); }
 
+        /// <summary>The unlit part; darker suits a large moon.</summary>
+        public static readonly DependencyProperty ShadowBrushProperty = DependencyProperty.Register(nameof(ShadowBrush), typeof(Brush), typeof(MoonIcon),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public Brush ShadowBrush { get => (Brush)GetValue(ShadowBrushProperty); set => SetValue(ShadowBrushProperty, value); }
+
         private static readonly Brush Shadow = Frozen(new SolidColorBrush(Color.FromRgb(0x3A, 0x3D, 0x45)));
         private static readonly Brush Lit = Frozen(new RadialGradientBrush(Color.FromRgb(0xFB, 0xF6, 0xE3), Color.FromRgb(0xD9, 0xCF, 0xAE)) { GradientOrigin = new Point(0.4, 0.35) });
         private static readonly Brush Sea = Frozen(new SolidColorBrush(Color.FromArgb(0x70, 0x8E, 0x88, 0x78)));
@@ -29,7 +35,7 @@ namespace Nina.Plugin.TargetStatus.NightPlanning {
             if (r <= 1) { return; }
             dc.PushTransform(new TranslateTransform(ActualWidth / 2, ActualHeight / 2));
             if (moon.Southern) { dc.PushTransform(new RotateTransform(180)); }
-            dc.DrawEllipse(Shadow, null, new Point(), r, r);
+            dc.DrawEllipse(ShadowBrush ?? Shadow, null, new Point(), r, r);
             dc.PushClip(LitPart(moon.Illumination, moon.Waxing, r));
             dc.DrawEllipse(Lit, null, new Point(), r, r);
             foreach (var s in Seas) { dc.DrawEllipse(Sea, null, new Point(s.X * r, s.Y * r), s.Rx * r, s.Ry * r); }

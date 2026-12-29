@@ -37,20 +37,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public static PlotModel BuildMain(AltitudeSky sky, IReadOnlyList<AltitudeRow> rows, AltitudeRow hovered, ChartColors colors, bool showMoon,
                                           double width, double height) {
             var model = Model(sky, colors, Margins);
-            model.Axes.Add(new LinearAxis {
-                Position = AxisPosition.Left, Minimum = 0, Maximum = 90, MajorStep = 30, MinorTickSize = 0, LabelFormatter = v => v <= 0 ? "" : $"{v:0}°",
-                TextColor = colors.Text, AxislineColor = colors.Border, TicklineColor = colors.Border, IsZoomEnabled = false, IsPanEnabled = false,
-            });
-            foreach (var alt in new[] { 30.0, 60.0 }) {
-                model.Annotations.Add(new LineAnnotation {
-                    Type = LineAnnotationType.Horizontal, Y = alt, Color = OxyColor.FromAColor(70, colors.Text), LineStyle = LineStyle.Dot,
-                    StrokeThickness = 1, Layer = AnnotationLayer.BelowSeries,
-                });
-            }
+            model.Axes.Add(AltitudeAxis(colors));
+            AltitudeLines(model, colors);
 
             // Every target that isn't pinned or hovered: a faint hairline, for context only.
             foreach (var row in rows.Where(r => !r.IsPinned && r != hovered)) {
                 model.Series.Add(Curve(row, OxyColor.FromAColor(42, colors.Text), 0.8));
+                // A small dot to drag its peak by, unless it peaks outside the night.
+                if (row.Night.Highest is { Altitude: > 3 } top && top.Time > sky.From && top.Time < sky.To) { PeakDot(model, row, top.Time, top.Altitude, 2, OxyColor.FromAColor(110, colors.Text)); }
             }
 
             if (showMoon && sky.Moon is { Track.Count: > 1 } moon) {
@@ -69,25 +63,100 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 bool lit = row == hovered;
                 var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
                 model.Series.Add(Curve(row, OxyColor.FromAColor((byte)(lit ? 230 : 150), color), lit ? 1.6 : 1.2));
-                var track = row.Night.Moments.Select(m => new SkyPoint(m.Time, m.Altitude)).ToList();
-                foreach (var w in row.Night.Usable) {
-                    var points = Piece(track, w.Start, w.End);
-                    var fill = new AreaSeries { Color = OxyColors.Transparent, Fill = OxyColor.FromAColor((byte)(lit ? 60 : 26), green), ConstantY2 = 0, Color2 = OxyColors.Transparent, Tag = row };
-                    fill.Points.AddRange(points);
-                    model.Series.Add(fill);
-                    var piece = new TipLine(t => Tip(row, t)) {
-                        Title = row.Name, Tag = row, LineStyle = row.IsActive ? LineStyle.Solid : LineStyle.Dash, StrokeThickness = 3,
-                        Color = row.IsPinned ? color : green,
-                    };
-                    piece.Points.AddRange(points);
-                    model.Series.Add(piece);
-                }
+                Windows(model, row, color, green, lit ? 60 : 26, t => Tip(row, t));
             }
 
             Labels(model, sky, shown, colors, width, height);
             Cursor(model, colors, strip: false);
             return model;
         }
+
+        /// <summary>
+        /// The altitude chart while a peak is dragged: only that target's curve and windows (paler until moon avoidance is checked),
+        /// on the evening reached, with that evening's twilight. The time axis stays the shown night's, so the chart doesn't move under the pointer.
+        /// </summary>
+        public static PlotModel BuildPeak(AltitudeSky sky, PeakPreview preview, ChartColors colors, double width) {
+            var model = Model(sky with { Twilight = preview.Twilight }, colors, Margins);
+            model.Axes.Add(AltitudeAxis(colors));
+            AltitudeLines(model, colors);
+            var row = preview.Shown;
+            var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
+            string Tip(DateTime t) => $"{row.Name}\n{preview.Evening:ddd d MMM yyyy}\n{t:HH:mm}  Altitude {row.Night.At(t)?.Altitude:0}°";
+            var curve = new TipLine(Tip) {
+                Title = row.Name, LineStyle = row.IsActive ? LineStyle.Solid : LineStyle.Dash, StrokeThickness = 1.6, Color = color,
+            };
+            curve.Points.AddRange(row.Night.Moments.Select(m => m.Altitude > 0 ? new DataPoint(X(m.Time), m.Altitude) : DataPoint.Undefined));
+            model.Series.Add(curve);
+            Windows(model, row, color, NightPlanChart.AllowedColor(colors), preview.MoonPending ? 34 : 60, Tip);
+
+            var peak = preview.Peak;
+            if (peak.Altitude > 0 && peak.Time >= sky.From && peak.Time <= sky.To) {
+                PeakDot(model, row, peak.Time, peak.Altitude, 5, color);
+                string text = $"{row.Name} · peaks {peak.Time:HH:mm} · {preview.Evening:ddd d MMM yyyy}";
+                double plotWidth = Math.Max(100, width - Margins.Left - Margins.Right), span = X(sky.To) - X(sky.From);
+                double half = Math.Min(0.5, (3.4 * text.Length + 6) / plotWidth) * span;
+                bool below = peak.Altitude > 78; // no room above it
+                model.Annotations.Add(new TextAnnotation {
+                    Text = text, TextColor = color, Stroke = OxyColors.Transparent, Background = OxyColor.FromAColor(200, colors.Background), FontSize = 12, FontWeight = FontWeights.Bold,
+                    TextPosition = new DataPoint(Math.Clamp(X(peak.Time), X(sky.From) + half, X(sky.To) - half), peak.Altitude + (below ? -4 : 3)),
+                    TextHorizontalAlignment = HorizontalAlignment.Center, TextVerticalAlignment = below ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+                });
+            }
+            Cursor(model, colors, strip: false);
+            return model;
+        }
+
+        /// <summary>The strip while a peak is dragged: only that target's row and its filters', on the evening reached.</summary>
+        public static PlotModel BuildStripPeak(AltitudeSky sky, IReadOnlyList<object> lines, PeakPreview preview, ChartColors colors) {
+            var filters = preview.Row.Filters.ToList();
+            var shown = lines.Select(line => line == preview.Row ? preview.Shown
+                                           : line is FilterRow f && filters.IndexOf(f) is int i and >= 0 ? (object)preview.Shown.Filters[i] : null).ToList();
+            return BuildStrip(sky with { Twilight = preview.Twilight }, shown, null, colors, preview.MoonPending ? 0.6 : 1);
+        }
+
+        /// <summary>A target's windows on the altitude chart: a thick stroke along its curve and green below it.</summary>
+        private static void Windows(PlotModel model, AltitudeRow row, OxyColor color, OxyColor green, int shade, Func<DateTime, string> tip) {
+            var track = row.Night.Moments.Select(m => new SkyPoint(m.Time, m.Altitude)).ToList();
+            foreach (var w in row.Night.Usable) {
+                var points = Piece(track, w.Start, w.End);
+                var fill = new AreaSeries { Color = OxyColors.Transparent, Fill = OxyColor.FromAColor((byte)shade, green), ConstantY2 = 0, Color2 = OxyColors.Transparent, Tag = row };
+                fill.Points.AddRange(points);
+                model.Series.Add(fill);
+                var piece = new TipLine(tip) {
+                    Title = row.Name, Tag = row, LineStyle = row.IsActive ? LineStyle.Solid : LineStyle.Dash, StrokeThickness = 3,
+                    Color = row.IsPinned ? color : green,
+                };
+                piece.Points.AddRange(points);
+                model.Series.Add(piece);
+            }
+        }
+
+        private static void AltitudeLines(PlotModel model, ChartColors colors) {
+            foreach (var alt in new[] { 30.0, 60.0 }) {
+                model.Annotations.Add(new LineAnnotation {
+                    Type = LineAnnotationType.Horizontal, Y = alt, Color = OxyColor.FromAColor(70, colors.Text), LineStyle = LineStyle.Dot,
+                    StrokeThickness = 1, Layer = AnnotationLayer.BelowSeries,
+                });
+            }
+        }
+
+        private static void PeakDot(PlotModel model, AltitudeRow row, DateTime time, double altitude, double size, OxyColor color) =>
+            model.Annotations.Add(new PointAnnotation { X = X(time), Y = altitude, Size = size, Fill = color, Stroke = OxyColors.Transparent, Tag = row });
+
+        /// <summary>The target whose peak dot is under a point of the altitude chart, a pinned one first; null for none.</summary>
+        public static AltitudeRow PeakAt(PlotModel model, double x, double y) {
+            if (model == null || model.PlotArea.Width <= 0) { return null; }
+            var time = model.Axes.First(a => a.Position == AxisPosition.Bottom);
+            var altitude = model.Axes.First(a => a.Position == AxisPosition.Left);
+            return model.Annotations.OfType<PointAnnotation>().Where(d => d.Tag is AltitudeRow)
+                .Select(d => (Row: (AltitudeRow)d.Tag, Distance: Math.Sqrt(Math.Pow(time.Transform(d.X) - x, 2) + Math.Pow(altitude.Transform(d.Y) - y, 2))))
+                .Where(d => d.Distance <= 8).OrderByDescending(d => d.Row.IsPinned).ThenBy(d => d.Distance).Select(d => d.Row).FirstOrDefault();
+        }
+
+        private static LinearAxis AltitudeAxis(ChartColors colors) => new() {
+            Position = AxisPosition.Left, Minimum = 0, Maximum = 90, MajorStep = 30, MinorTickSize = 0, LabelFormatter = v => v <= 0 ? "" : $"{v:0}°",
+            TextColor = colors.Text, AxislineColor = colors.Border, TicklineColor = colors.Border, IsZoomEnabled = false, IsPanEnabled = false,
+        };
 
         /// <summary>A target's whole curve above the horizon (NaN breaks the line below it, so hovering there finds nothing).</summary>
         private static TipLine Curve(AltitudeRow row, OxyColor color, double thickness) {
@@ -98,8 +167,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             return curve;
         }
 
-        /// <param name="lines">Row by row: a target (<see cref="AltitudeRow"/>), or one of its filters (<see cref="FilterRow"/>) under it.</param>
-        public static PlotModel BuildStrip(AltitudeSky sky, IReadOnlyList<object> lines, AltitudeRow hovered, ChartColors colors) {
+        /// <param name="lines">Row by row: a target (<see cref="AltitudeRow"/>), or one of its filters (<see cref="FilterRow"/>) under it; null leaves a row empty.</param>
+        /// <param name="strength">Below 1 makes the bars paler.</param>
+        public static PlotModel BuildStrip(AltitudeSky sky, IReadOnlyList<object> lines, AltitudeRow hovered, ChartColors colors, double strength = 1) {
             var model = Model(sky, colors, new OxyThickness(Margins.Left, 0, Margins.Right, 0));
             model.Axes[0].IsAxisVisible = false; // drawn by BuildStripAxis
             int n = Math.Max(1, lines.Count);
@@ -109,6 +179,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             });
             var green = NightPlanChart.AllowedColor(colors);
             for (int i = 0; i < lines.Count; i++) {
+                if (lines[i] == null) { continue; }
                 if (lines[i] is FilterRow filter) {
                     // A filter: a faint tint groups it under its target; thinner bars in the filter's colour.
                     var parent = filter.Parent;
@@ -116,7 +187,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                     var color = FilterColors.For(filter.Plan.FilterName);
                     foreach (var w in filter.Night.Windows) {
                         if (w.TooShort) { Box(model, w.Start, w.End, i, 0.2, OxyColors.Transparent, OxyColor.FromAColor(170, color)); continue; }
-                        Box(model, w.Start, w.End, i, 0.2, OxyColor.FromAColor((byte)(parent.IsActive ? 230 : 120), color));
+                        Box(model, w.Start, w.End, i, 0.2, OxyColor.FromAColor((byte)((parent.IsActive ? 230 : 120) * strength), color));
                     }
                     continue;
                 }
@@ -137,7 +208,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                         Box(model, w.Start, w.End, i, 0.25, OxyColors.Transparent, OxyColor.FromAColor(160, green));
                         continue;
                     }
-                    Box(model, w.Start, w.End, i, 0.28, OxyColor.FromAColor((byte)(row.IsActive ? 230 : 110), green), row.IsActive ? OxyColors.Transparent : OxyColor.FromAColor(200, green));
+                    Box(model, w.Start, w.End, i, 0.28, OxyColor.FromAColor((byte)((row.IsActive ? 230 : 110) * strength), green), row.IsActive ? OxyColors.Transparent : OxyColor.FromAColor(200, green));
                 }
                 if (row.Night.Highest is { Altitude: > 0 } top && top.Time > sky.From && top.Time < sky.To) {
                     model.Annotations.Add(new LineAnnotation {
@@ -199,7 +270,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                     if (!placed.Any(p => Overlap(p, box))) { spot = box; break; }
                 }
                 var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
-                model.Annotations.Add(new PointAnnotation { X = X(top.Time), Y = top.Altitude, Size = 3.5, Fill = color, Stroke = OxyColors.Transparent });
+                PeakDot(model, row, top.Time, top.Altitude, 3.5, color);
                 if (spot is not { } chosen) { continue; }
                 placed.Add(chosen);
                 model.Annotations.Add(new TextAnnotation {

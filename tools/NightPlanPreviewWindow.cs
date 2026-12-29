@@ -15,6 +15,8 @@ namespace Nina.Plugin.TargetStatus.Preview {
     /// The plugin's real Options page (the Night Plan and Target Altitudes tabs) with a made-up night: <c>--night-plan</c>.
     /// <c>--tab n</c> opens a tab (0 Night Plan, 1 Target Altitudes, 2 Session Timeline), <c>--pin 2,5</c> pins those targets
     /// on the Target Altitudes tab, <c>--targets 40</c> fills that tab with that many, <c>--at 22:30</c> shows its pointer line there,
+    /// <c>--drag -90</c> holds the last pinned target's peak dragged by that many minutes,
+    /// <c>--calendar</c> opens the moon calendar there (the picture is then of the calendar),
     /// and <c>--png file</c> saves a picture of the page and exits.
     /// </summary>
     public sealed class NightPlanPreviewWindow : Window {
@@ -24,12 +26,12 @@ namespace Nina.Plugin.TargetStatus.Preview {
         public NightPlanViewModel ViewModel { get; }
         public AltitudeSkyViewModel Altitudes { get; }
 
-        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null) : this() {
+        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null, int? drag = null, bool calendar = false) : this() {
             targetCount = targets;
             Loaded += async (_, _) => {
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
                 if (Find<TabControl>(this) is { } tabs && tab > 0 && tab < tabs.Items.Count) { tabs.SelectedIndex = tab; }
-                if (pins != null || png != null) {
+                if (pins != null || png != null || calendar) {
                     await Task.Delay(1500); // the altitudes are worked out in the background
                     foreach (var pin in (pins ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) {
                         if (int.TryParse(pin, out int n) && n > 0 && n <= Altitudes.Rows.Count) { Altitudes.Toggle(Altitudes.Rows[n - 1]); }
@@ -39,9 +41,12 @@ namespace Nina.Plugin.TargetStatus.Preview {
                     await Task.Delay(1500);
                     view.ShowTime(Altitudes.Evening + time + TimeSpan.FromDays(time.Hours < 12 ? 1 : 0));
                 }
+                if (drag is { } minutes && Altitudes.BeginPeakDrag(Altitudes.Pinned.LastOrDefault())) { Altitudes.MovePeak(TimeSpan.FromMinutes(minutes)); }
+                var sky = calendar ? Find<AltitudeSkyView>(this) : null;
+                sky?.OpenCalendar(sky.MoonButton);
                 if (png != null) {
                     await Task.Delay(500);
-                    var element = (FrameworkElement)((ScrollViewer)Content).Content;
+                    var element = sky != null ? (FrameworkElement)sky.CalendarPopup.Child : (FrameworkElement)((ScrollViewer)Content).Content;
                     var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)element.ActualWidth + 24, (int)element.ActualHeight + 24, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                     var visual = new System.Windows.Media.DrawingVisual();
                     using (var dc = visual.RenderOpen()) {

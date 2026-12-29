@@ -20,6 +20,11 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private AltitudeSkyViewModel vm;
         private ScrollViewer page;   // NINA's, around the plugin's page
         private DateTime? pointer;   // the time under the pointer
+        private PeakPress press;     // the mouse button is down on a peak dot or a row of the strip
+        private bool drawnDrag;      // the charts show a dragged peak
+
+        /// <summary>A press on a target's peak dot or its row in the strip: a click if released in place, a drag once it moves. The chart as it was then.</summary>
+        private sealed record PeakPress(OxyPlot.Wpf.PlotView Over, AltitudeRow Row, double X, OxyRect Plot, TimeSpan Span) { public bool Dragging { get; set; } }
 
         // Follow NINA's theme: a changed brush redraws the charts.
         private static DependencyProperty Themed(string name) =>
@@ -71,7 +76,12 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             Chart.PreviewMouseLeftButtonDown += Chart_Click;
             // One vertical line follows the pointer through both charts, which share the time axis.
             // Previewed: the chart may keep the mouse's moves to itself while it shows a tooltip.
-            Chart.PreviewMouseMove += (_, e) => Track(Chart, e);
+            Chart.PreviewMouseMove += Chart_MouseMove;
+            Strip.PreviewMouseMove += (_, e) => { if (!Drag(e)) { PointAtStrip(e); } };
+            foreach (var view in new[] { Chart, Strip }) {
+                view.PreviewMouseLeftButtonUp += (_, e) => { if (press != null) { e.Handled = true; Release(click: true); } };
+                view.LostMouseCapture += (_, _) => Release(click: false);
+            }
             Chart.AddHandler(MouseLeaveEvent, new MouseEventHandler((_, _) => Track(null, null)), handledEventsToo: true);
             Strip.MouseMove += (_, e) => Track(Strip, e);
             Strip.MouseLeave += (_, _) => Track(null, null);
@@ -101,7 +111,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             DataContextChanged += (_, e) => Attach(IsLoaded ? e.NewValue as AltitudeSkyViewModel : null);
             Loaded += (_, _) => Attach(DataContext as AltitudeSkyViewModel);
             Loaded += (_, _) => { page = FindPage(); FitPage(); };
-            Unloaded += (_, _) => page = null;
+            Unloaded += (_, _) => { page = null; CalendarPopup.IsOpen = false; };
             Loaded += (_, _) => tabTitle.Apply(this);
             Unloaded += (_, _) => tabTitle.Restore();
             Unloaded += (_, _) => Attach(null); // the view model outlives the page
@@ -109,6 +119,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         private void Attach(AltitudeSkyViewModel next) {
             if (ReferenceEquals(vm, next)) { return; }
+            Release(click: false);
             if (vm != null) { vm.PropertyChanged -= OnViewModelChanged; }
             vm = next;
             if (vm == null) { return; }
@@ -119,7 +130,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e) {
             if (e.PropertyName is nameof(AltitudeSkyViewModel.Rows) or nameof(AltitudeSkyViewModel.Lines) or nameof(AltitudeSkyViewModel.Pinned) or nameof(AltitudeSkyViewModel.Hovered)
-                               or nameof(AltitudeSkyViewModel.ShowMoon)) { Draw(); }
+                               or nameof(AltitudeSkyViewModel.ShowMoon) or nameof(AltitudeSkyViewModel.Preview)) { Draw(); }
         }
 
         private ChartColors Colors() {
@@ -135,6 +146,17 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 var colors = Colors();
                 var rows = vm.Rows;
                 double width = Chart.ActualWidth > 0 ? Chart.ActualWidth : 700;
+                // While a peak is dragged only its curve is drawn, and what still describes the night before the drag is faded.
+                Card.Opacity = WindowsScroller.Opacity = vm.Preview == null ? 1 : 0.25;
+                if (vm.Preview is { } preview) {
+                    Chart.Model = AltitudeSkyChart.BuildPeak(sky, preview, colors, width);
+                    Strip.Model = AltitudeSkyChart.BuildStripPeak(sky, vm.Lines, preview, colors);
+                    drawnDrag = true;
+                    // The line through both charts, with its time on the scales, follows the peak.
+                    ShowTime(preview.Peak.Time >= sky.From && preview.Peak.Time <= sky.To ? preview.Peak.Time : null);
+                    return;
+                }
+                if (drawnDrag) { drawnDrag = false; ShowTime(null); }
                 Chart.Model = AltitudeSkyChart.BuildMain(sky, rows, vm.Hovered, colors, vm.ShowMoon, width, Chart.Height);
                 var lines = vm.Lines;
                 Strip.Height = Names.Height = Windows.Height = AltitudeSkyChart.StripHeight(lines.Count);
@@ -197,6 +219,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         /// <summary>Puts the pointer line at the time under the pointer in both charts, or hides it.</summary>
         private void Track(OxyPlot.Wpf.PlotView over, MouseEventArgs e) {
+            if (vm?.Preview != null) { return; } // the line is at the dragged peak
             DateTime? time = null;
             if (over != null) {
                 var p = e.GetPosition(over);
@@ -210,7 +233,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             AltitudeSkyChart.MoveCursor(Chart.ActualModel, time);
             AltitudeSkyChart.MoveCursor(Strip.ActualModel, time);
             // Both charts have the same width and margins, so the time is at the same place on both axes.
-            double? x = time is { } t ? AltitudeSkyChart.XAt(Chart.ActualModel, t) : null;
+            // A chart just rebuilt isn't laid out yet; the strip's axis is.
+            double? x = time is { } t ? AltitudeSkyChart.XAt(Chart.ActualModel, t) ?? AltitudeSkyChart.XAt(StripAxis.ActualModel, t) : null;
             foreach (var tag in new[] { ChartTime, StripTime }) {
                 tag.Visibility = x == null ? Visibility.Hidden : Visibility.Visible;
                 if (x is not { } at) { continue; }
@@ -218,6 +242,35 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 Canvas.SetLeft(tag, at - tag.Width / 2);
             }
         }
+
+        #region Moon calendar
+
+        private void Calendar_Click(object sender, RoutedEventArgs e) => OpenCalendar((UIElement)sender);
+
+        internal void OpenCalendar(UIElement under) {
+            if (vm == null) { return; }
+            _ = vm.Calendar.ShowAsync(vm.Evening);
+            CalendarPopup.PlacementTarget = under;
+            CalendarPopup.IsOpen = true;
+        }
+
+        // While it is open a click on either button only closes it, rather than close it and open it again.
+        private void Calendar_Opened(object sender, EventArgs e) => DateButton.IsHitTestVisible = MoonButton.IsHitTestVisible = false;
+        private void Calendar_Closed(object sender, EventArgs e) =>
+            Dispatcher.InvokeAsync(() => DateButton.IsHitTestVisible = MoonButton.IsHitTestVisible = true, System.Windows.Threading.DispatcherPriority.Background);
+
+        /// <summary>A day or Today closes it, after the button's command has run; stepping months and years doesn't.</summary>
+        private void Calendar_Picked(object sender, RoutedEventArgs e) {
+            if (e.OriginalSource is Button b && (b.CommandParameter is MoonDay || b.Command == vm?.Calendar.TodayCommand)) { Dispatcher.InvokeAsync(() => CalendarPopup.IsOpen = false); }
+        }
+
+        private void Calendar_KeyDown(object sender, KeyEventArgs e) {
+            if (e.Key != Key.Escape) { return; }
+            e.Handled = true;
+            CalendarPopup.IsOpen = false;
+        }
+
+        #endregion
 
         #region Fitting NINA's page
 
@@ -282,7 +335,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             double top = i * AltitudeSkyChart.RowHeight, bottom = top + AltitudeSkyChart.RowHeight;
             if (top < RowBar.Value) { RowBar.Value = top; }
             else if (bottom > RowBar.Value + StripScroller.ViewportHeight) {
-                Dispatcher.InvokeAsync(() => RowBar.Value = Math.Min(RowBar.Maximum, bottom - StripScroller.ViewportHeight), System.Windows.Threading.DispatcherPriority.Loaded); // after the rows it opened are laid out
+                RowBar.Value = Math.Min(RowBar.Maximum, bottom - StripScroller.ViewportHeight);
             }
         }
 
@@ -292,15 +345,78 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             if (vm != null) { vm.Hovered = RowAtStrip(e); }
         }
 
-        private void Strip_Click(object sender, MouseButtonEventArgs e) => vm?.Toggle(RowAtStrip(e));
+        /// <summary>A click on a row pins its target; a drag moves its peak, as on the chart.</summary>
+        private void Strip_Click(object sender, MouseButtonEventArgs e) {
+            if (vm == null || vm.Preview != null || RowAtStrip(e) is not { } row) { return; }
+            e.Handled = true;
+            Press(Strip, row, e.GetPosition(Strip).X);
+        }
 
-        /// <summary>A click on a curve pins its target, or unpins it.</summary>
-        private void Chart_Click(object sender, MouseButtonEventArgs e) {
-            if (vm == null || Chart.ActualModel is not { } model) { return; }
+        /// <summary>A sideways arrow over a window's bar.</summary>
+        private void PointAtStrip(MouseEventArgs e) {
+            var p = e.GetPosition(Strip);
+            bool bar = vm?.Preview == null && AltitudeSkyChart.TimeAt(Strip.ActualModel, p.X, p.Y) is { } t && RowAtStrip(e) is { } row
+                       && row.Night.Windows.Any(w => t >= w.Start && t <= w.End);
+            Point(Strip, bar);
+        }
+
+        private static void Point(OxyPlot.Wpf.PlotView view, bool draggable) {
+            var cursor = draggable ? Cursors.SizeWE : Cursors.Hand;
+            if (view.Cursor != cursor) { view.Cursor = cursor; }
+        }
+
+        private void Press(OxyPlot.Wpf.PlotView over, AltitudeRow row, double x) {
+            if (over.ActualModel is { PlotArea.Width: > 0 } model && over.CaptureMouse()) { press = new PeakPress(over, row, x, model.PlotArea, vm.Sky.To - vm.Sky.From); }
+        }
+
+        private void Chart_MouseMove(object sender, MouseEventArgs e) {
+            if (Drag(e)) { return; }
+            Track(Chart, e);
             var p = e.GetPosition(Chart);
-            if (model.GetSeriesFromPoint(new ScreenPoint(p.X, p.Y), 10)?.Tag is not AltitudeRow row) { return; }
+            Point(Chart, vm?.Preview == null && AltitudeSkyChart.PeakAt(Chart.ActualModel, p.X, p.Y) != null);
+        }
+
+        /// <summary>Moves the pressed target's peak with the mouse. False when nothing is pressed.</summary>
+        private bool Drag(MouseEventArgs e) {
+            if (press == null) { return false; }
+            e.Handled = true; // no tooltip, no hovering
+            double x = e.GetPosition(press.Over).X;
+            if (!press.Dragging) {
+                if (Math.Abs(x - press.X) < SystemParameters.MinimumHorizontalDragDistance || !vm.BeginPeakDrag(press.Row)) { return true; }
+                press.Dragging = true;
+                Point(press.Over, true);
+            }
+            vm.MovePeak(press.Span * ((Math.Clamp(x, press.Plot.Left, press.Plot.Right) - press.X) / press.Plot.Width));
+            return true;
+        }
+
+        /// <summary>The end of a press, wherever the pointer is: the date reached is worked out, or a click pins the target.</summary>
+        private void Release(bool click) {
+            if (press is not { } ended) { return; }
+            press = null; // first: letting go of the mouse comes back here
+            ended.Over.ReleaseMouseCapture();
+            if (ended.Dragging) { _ = vm.EndPeakDrag(); }
+            else if (click && ended.Over == Chart) { Pin(ended.Row); }
+            else if (click) { vm.Toggle(ended.Row); }
+        }
+
+        private void Pin(AltitudeRow row) {
             vm.Toggle(row);
             if (row.IsPinned) { ShowRow(row); }
+        }
+
+        /// <summary>A click on a curve pins its target, or unpins it. On a peak dot that waits for the release, as it may be a drag.</summary>
+        private void Chart_Click(object sender, MouseButtonEventArgs e) {
+            if (vm == null || vm.Preview != null || Chart.ActualModel is not { } model) { return; }
+            var p = e.GetPosition(Chart);
+            if (AltitudeSkyChart.PeakAt(model, p.X, p.Y) is { } peak) {
+                e.Handled = true;
+                Chart.HideTracker();
+                Press(Chart, peak, p.X);
+                return;
+            }
+            if (model.GetSeriesFromPoint(new ScreenPoint(p.X, p.Y), 10)?.Tag is not AltitudeRow row) { return; }
+            Pin(row);
         }
 
         /// <summary>A line's target: itself, or the target a filter sub-row belongs to.</summary>

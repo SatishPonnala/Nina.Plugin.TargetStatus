@@ -136,6 +136,54 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.Equal(new[] { "Early", "Late", "Never up" }, active.Select(r => r.Name));
         }
 
+        [Theory]
+        [InlineData(AltitudeSort.Status, false, "Alpha,Mid,Zed,Beta,Low")]
+        [InlineData(AltitudeSort.Status, true, "Beta,Low,Alpha,Mid,Zed")]
+        [InlineData(AltitudeSort.Name, false, "Alpha,Beta,Low,Mid,Zed")]
+        [InlineData(AltitudeSort.Name, true, "Zed,Mid,Low,Beta,Alpha")]
+        [InlineData(AltitudeSort.Project, false, "Mid,Zed,Alpha,Beta,Low")]
+        [InlineData(AltitudeSort.Project, true, "Alpha,Beta,Low,Mid,Zed")]
+        [InlineData(AltitudeSort.WindowStart, false, "Zed,Beta,Alpha,Mid,Low")]   // Low never rises: last either way
+        [InlineData(AltitudeSort.WindowStart, true, "Mid,Alpha,Beta,Zed,Low")]
+        [InlineData(AltitudeSort.Transit, false, "Zed,Beta,Mid,Alpha,Low")]
+        [InlineData(AltitudeSort.Transit, true, "Alpha,Mid,Beta,Zed,Low")]
+        [InlineData(AltitudeSort.Altitude, false, "Mid,Beta,Zed,Alpha,Low")]
+        [InlineData(AltitudeSort.Altitude, true, "Alpha,Zed,Beta,Mid,Low")]
+        [InlineData(AltitudeSort.WindowLength, false, "Mid,Beta,Zed,Alpha,Low")]
+        [InlineData(AltitudeSort.WindowLength, true, "Alpha,Zed,Beta,Mid,Low")]
+        public void Orders_GoBothWays(AltitudeSort sort, bool descending, string expected) {
+            var sky = Sky(new[] {
+                Target("Mid", ra: 6, dec: 5) with { Project = "P1" }, Target("Zed", ra: 4, dec: 25) with { Project = "P1" },
+                Target("Beta", ra: 5, dec: 15) with { Project = "P2", Inactive = "target disabled" }, Target("Alpha", ra: 7, dec: 35) with { Project = "P2" },
+                Target("Low", ra: 6, dec: -80) with { Project = "P2", Inactive = "project inactive" },
+            });
+            Assert.Equal(expected, string.Join(",", AltitudeRow.Build(sky.Targets, sort, true, descending).Select(r => r.Name)));
+        }
+
+        [Fact]
+        public async Task ViewModel_KeepsTheRowsInPlaceAfterADrag_AndReversesTheOrder() {
+            var targets = new[] { Target("C", ra: 3), Target("A", ra: 9), Target("B", ra: 6), Target("Off", ra: 1) with { Inactive = "target disabled" } };
+            var vm = new AltitudeSkyViewModel(() => new AltitudeSource("Home", Site, null, targets),
+                new TwilightCalculator((_, from, _) => (from.Date.AddHours(18), from.Date.AddHours(30))), null, Moon, (_, _) => -30, () => Midnight, Sidereal);
+            await vm.ComputeAsync();
+            string Names() => string.Join(",", vm.Rows.Select(r => r.Name));
+            Assert.Equal("A,B,C,Off", Names());
+            Assert.True(vm.BeginPeakDrag(vm.Rows[1]));
+            vm.MovePeak(TimeSpan.FromHours(-6));
+            await vm.EndPeakDrag();
+            Assert.Equal(Evening.AddDays(92), vm.Sky.Evening);
+            Assert.Equal("A,B,C,Off", Names());
+
+            Assert.Equal("▲", vm.DirectionText);
+            vm.ReverseCommand.Execute(null);
+            Assert.Equal("▼", vm.DirectionText);
+            Assert.Equal("Off,A,B,C", Names());
+            vm.Sort = vm.SortChoices.Single(c => c.Sort == AltitudeSort.Name);   // each order starts in its own direction
+            Assert.Equal("A,B,C,Off", Names());
+            vm.Sort = vm.SortChoices.Single(c => c.Sort == AltitudeSort.WindowLength);
+            Assert.True(vm.Descending);
+        }
+
         [Fact]
         public void RulesText_ListsWhatMakesTheWindow() {
             var row = new AltitudeRow(1, One(Target() with {
@@ -253,6 +301,8 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.Equal(Evening, vm.Evening);
             await vm.ComputeAsync();
             Assert.Null(vm.Error);
+            Assert.Equal(new[] { "A", "C", "B" }, vm.Rows.Select(r => r.Name));   // enabled first, then by name
+            vm.Sort = vm.SortChoices.Single(c => c.Sort == AltitudeSort.WindowStart);
             Assert.Equal(new[] { "A", "B", "C" }, vm.Rows.Select(r => r.Name));
             Assert.StartsWith("Home · Sat 19 Dec 2026", vm.NightText);
             Assert.Equal("3 targets · 3 with an imaging window · 1 inactive", vm.Summary);
@@ -281,6 +331,97 @@ namespace Nina.Plugin.TargetStatus.Tests {
             vm.ClearPins();
             Assert.False(vm.HasPins);
             Assert.All(vm.Rows, r => Assert.False(r.IsPinned));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(20)]
+        [InlineData(-20)]
+        public void DraggedCurve_IsTheOneWorkedOutForThatDate_WithItsPeakEarlierEachDay(int days) {
+            var sky = Sky(new[] { Target() });
+            var twilight = AltitudeSkyCalculator.Shifted(Twilight, days);
+            var dragged = AltitudeSkyCalculator.OnDate(sky, Target(), days, twilight, null);
+            var peak = AltitudeSkyCalculator.PeakOn(sky, Target(), days);
+            // Dark exactly between dusk and dawn, as the quick rules have it.
+            var real = AltitudeSkyCalculator.Compute(Evening.AddDays(days), new[] { Target() }, Site, twilight, null, null, Moon,
+                t => t >= twilight.Astronomical.Dusk && t <= twilight.Astronomical.Dawn ? -30 : -8, Sidereal).Targets.Single();
+            Assert.Equal(real.Moments.Select(m => m.Time.AddDays(-days)), dragged.Moments.Select(m => m.Time));
+            Assert.All(real.Moments.Zip(dragged.Moments), m => Assert.Equal(m.First.Altitude, m.Second.Altitude, 2));
+            Assert.Equal(real.Windows.Select(w => w with { Start = w.Start.AddDays(-days), End = w.End.AddDays(-days) }), dragged.Windows);
+            Assert.InRange((peak.Time - Midnight.AddMinutes(-3.932 * days)).TotalSeconds, -20, 20);
+            Assert.Equal(85.6, peak.Altitude, 1);
+            Assert.Equal(days, AltitudeSkyCalculator.DaysFor(peak.Time - Midnight));
+        }
+
+        [Fact]
+        public void PeakDots_AreFoundUnderThePointer_PinnedFirst() {
+            var sky = Sky(new[] { Target("A", ra: 6), Target("B", ra: 6), Target("C", ra: 8) });
+            var rows = AltitudeRow.Build(sky.Targets, AltitudeSort.Name, true);
+            rows[1].Pin = 0;
+            var model = AltitudeSkyChart.BuildMain(sky, rows, null, Dark, false, 800, 300);
+            new SvgExporter { Width = 800, Height = 300 }.ExportToString(model);   // lays the axes out
+            OxyPlot.ScreenPoint At(AltitudeRow r) => new(model.Axes[0].Transform(DateTimeAxis.ToDouble(r.Night.Highest.Time)), model.Axes[1].Transform(r.Night.Highest.Altitude));
+            var (b, c) = (At(rows[1]), At(rows[2]));
+            Assert.Equal("B", AltitudeSkyChart.PeakAt(model, b.X + 5, b.Y).Name);   // A's dot is in the same place
+            Assert.Equal("C", AltitudeSkyChart.PeakAt(model, c.X, c.Y - 5).Name);
+            Assert.Null(AltitudeSkyChart.PeakAt(model, c.X + 20, c.Y));
+        }
+
+        [Fact]
+        public async Task ViewModel_DraggingAPeak_MovesOnlyTheDate_UntilLetGo() {
+            int loads = 0;
+            var vm = new AltitudeSkyViewModel(() => { loads++; return new AltitudeSource("Home", Site, null, new[] { Target("A", ra: 6), Target("B", ra: 8) }); },
+                new TwilightCalculator((_, from, _) => (from.Date.AddHours(18), from.Date.AddHours(30))), new MoonCalculator((_, _) => 20, (_, _) => (0.5, true)),
+                Moon, (_, _) => -30, () => Midnight, Sidereal);
+            Assert.False(vm.BeginPeakDrag(null));
+            vm.Activate();
+            await vm.ComputeAsync();
+            int before = loads;
+            var night = vm.Sky;
+            var peakOfB = vm.Rows[1].Night.Highest.Time;
+
+            Assert.True(vm.BeginPeakDrag(vm.Rows[0]));
+            vm.MovePeak(TimeSpan.FromHours(-1));
+            Assert.Equal(Evening.AddDays(15), vm.Evening);
+            Assert.Equal(vm.Evening, vm.Preview.Evening);
+            Assert.InRange((vm.Preview.Peak.Time - Midnight).TotalMinutes, -61, -57);
+            Assert.Contains("Sun 3 Jan 2027", vm.NightText);
+            Assert.Same(night, vm.Sky);
+            for (int i = 0; i < 100 && vm.Moon == night.Moon; i++) { await Task.Delay(50); }
+            Assert.Equal(Evening.AddDays(15), vm.Moon.Track[0].Time.Date);
+            var model = AltitudeSkyChart.BuildPeak(vm.Sky, vm.Preview, Dark, 800);
+            ((IPlotModel)model).Update(true);
+            Assert.Null(model.GetLastPlotException());
+            Assert.Single(model.Series.OfType<AreaSeries>());      // its window, shaded green
+            Assert.All(model.Series, s => Assert.Equal("A", s.Title ?? ((AltitudeRow)s.Tag).Name));
+            Assert.Equal(2, model.Annotations.OfType<LineAnnotation>().Count(a => a.Type == LineAnnotationType.Horizontal));
+            Assert.True(AltitudeSkyChart.MoveCursor(model, vm.Preview.Peak.Time));
+            var strip = AltitudeSkyChart.BuildStripPeak(vm.Sky, vm.Lines, vm.Preview, Dark);
+            ((IPlotModel)strip).Update(true);
+            Assert.Null(strip.GetLastPlotException());
+            var bars = strip.Annotations.OfType<RectangleAnnotation>().Where(r => r.MaximumY < 10).ToList();
+            Assert.NotEmpty(bars);
+            Assert.All(bars, r => Assert.True(r.MaximumY <= 0.5));   // only A's row, the first
+            Assert.Contains("peaks 23:0", Assert.Single(model.Annotations.OfType<TextAnnotation>()).Text);
+            await vm.ComputeAsync();                 // such as a profile change: waits for the drag to end
+            Assert.Equal(before, loads);
+
+            await vm.EndPeakDrag();
+            Assert.Equal(before + 1, loads);
+            Assert.Null(vm.Preview);
+            Assert.Same(vm.Sky.Moon, vm.Moon);
+            Assert.Equal(new[] { "A" }, vm.Pinned.Select(r => r.Name));   // the dragged target stays drawn
+            Assert.Equal(Evening.AddDays(15), vm.Sky.Evening);
+            Assert.InRange((vm.Rows[1].Night.Highest.Time.AddDays(-15) - peakOfB).TotalMinutes, -65, -53);   // the others moved too
+
+            // Let go where it started: nothing to work out.
+            Assert.True(vm.BeginPeakDrag(vm.Rows[0]));
+            vm.MovePeak(TimeSpan.FromHours(1));
+            vm.MovePeak(TimeSpan.Zero);
+            await vm.EndPeakDrag();
+            Assert.Null(vm.Preview);
+            Assert.Equal(before + 1, loads);
+            Assert.Equal(new[] { "A" }, vm.Pinned.Select(r => r.Name));   // dragging a pinned target doesn't unpin it
         }
 
         [Theory]
@@ -411,7 +552,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
         }
 
         [Fact]
-        public async Task ViewModel_ExpandsAPinnedTargetsFilters_AndPlusMinusTogglesThem() {
+        public async Task ViewModel_ShowsFiltersOnlyByPlusAndMinus_NotByPinning() {
             var targets = new[] { Target(L, Ha), new SkyTarget("Plain", "Staging", 8, 40) { MinAltitude = 30 } };
             var rules = new FakeRules();
             var vm = new AltitudeSkyViewModel(() => new AltitudeSource("Home", Site, null, targets),
@@ -425,7 +566,11 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.True(garlic.HasFilters);
             Assert.False(plain.HasFilters);
 
-            vm.Toggle(garlic);                      // pinning opens its filters
+            vm.Toggle(garlic);                      // pinning doesn't open its filters
+            Assert.True(garlic.IsPinned);
+            Assert.False(garlic.IsExpanded);
+            Assert.Equal(2, vm.Lines.Count);
+            vm.ToggleExpanded(garlic);
             Assert.True(garlic.IsExpanded);
             Assert.Equal(4, vm.Lines.Count);
             var subs = vm.Lines.OfType<FilterRow>().ToList();
@@ -444,9 +589,41 @@ namespace Nina.Plugin.TargetStatus.Tests {
             vm.Sort = vm.SortChoices.Single(c => c.Sort == AltitudeSort.Name);
             Assert.Equal(4, vm.Lines.Count);        // stays open through another order
             garlic = vm.Rows.Single(r => r.Name == "Garlic Head");   // a new order makes new rows
-            vm.Toggle(garlic);                      // unpinning closes them again
-            Assert.False(garlic.IsExpanded);
-            Assert.Equal(2, vm.Lines.Count);
+            vm.Toggle(garlic);                      // unpinning doesn't close them
+            Assert.False(garlic.IsPinned);
+            Assert.True(garlic.IsExpanded);
+            Assert.Equal(4, vm.Lines.Count);
+        }
+
+        [Fact]
+        public async Task ViewModel_DraggedWindow_TakesMoonAvoidanceIn_WhenThePointerRests() {
+            var vm = new AltitudeSkyViewModel(() => new AltitudeSource("Home", Site, null, new[] { Target(L) }),
+                new TwilightCalculator((_, from, _) => (from.Date.AddHours(18), from.Date.AddHours(30))), null, Moon, (_, _) => -30, () => Midnight, Sidereal,
+                filterRules: _ => new RejectAfter(Evening.AddDays(5)));
+            await vm.ComputeAsync();
+            var row = vm.Rows.Single();
+            Assert.True(vm.BeginPeakDrag(row));
+            Assert.False(vm.Preview.MoonPending);      // the night on the chart is checked already
+            vm.MovePeak(TimeSpan.FromMinutes(-60));
+            Assert.True(vm.Preview.MoonPending);
+            Assert.True(vm.Preview.Shown.Night.HasWindow);
+            for (int i = 0; i < 100 && vm.Preview.MoonPending; i++) { await Task.Delay(50); }
+            Assert.False(vm.Preview.MoonPending);
+            Assert.False(vm.Preview.Shown.Night.HasWindow);
+            Assert.False(vm.Preview.Shown.Filters.Single().Night.HasWindow);
+            vm.MovePeak(TimeSpan.FromMinutes(-64));    // moving again goes back to the quick rules
+            Assert.True(vm.Preview.MoonPending);
+            await vm.EndPeakDrag();
+            Assert.Null(vm.Preview);
+        }
+
+        /// <summary>The moon is in the way on every night from a date on.</summary>
+        private sealed class RejectAfter : IFilterRules {
+            private readonly DateTime date;
+            public RejectAfter(DateTime date) { this.date = date; }
+            public string Source => "Fake";
+            public bool? DarkEnough(DateTime time, FilterPlan plan) => null;
+            public MoonVerdict Moon(DateTime time, SkyTarget target, FilterPlan plan) => new(time > date, 120);
         }
 
         [Fact]

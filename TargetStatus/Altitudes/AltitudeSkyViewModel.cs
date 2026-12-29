@@ -54,6 +54,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             NextCommand = new RelayCommand(() => Evening = Evening.AddDays(1));
             RefreshCommand = new AsyncRelayCommand(ComputeAsync);
             ClearPinsCommand = new RelayCommand(ClearPins);
+            ReverseCommand = new RelayCommand(() => Descending = !Descending);
+            Calendar = new MoonCalendarViewModel(() => sky?.Site, moonCalculator, moonPosition, sunAltitude, date => Evening = date, this.now);
         }
 
         public static AltitudeSkyViewModel ForNina(IProfileService profileService) {
@@ -118,20 +120,55 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             set {
                 if (evening == value.Date) { return; }
                 evening = value.Date;
-                RaisePropertyChanged();
+                RaiseEvening();
                 if (activated) { _ = ComputeAsync(); }
             }
         }
 
+        /// <summary>"2026-12-29 ▾", for the button that opens the calendar.</summary>
+        public string EveningText => $"{evening:yyyy-MM-dd}  ▾";
+
+        private void RaiseEvening() {
+            RaisePropertyChanged(nameof(Evening));
+            RaisePropertyChanged(nameof(EveningText));
+        }
+
+        /// <summary>The moon calendar, to pick the evening from.</summary>
+        public MoonCalendarViewModel Calendar { get; }
+
         public IReadOnlyList<SortChoice> SortChoices { get; } = new[] {
-            new SortChoice(AltitudeSort.WindowStart, "Window start"), new SortChoice(AltitudeSort.Transit, "Transit time"),
-            new SortChoice(AltitudeSort.WindowLength, "Window length"), new SortChoice(AltitudeSort.Name, "Name"),
+            new SortChoice(AltitudeSort.Status, "Enabled first", "enabled first, each A to Z", "disabled first, each A to Z"),
+            new SortChoice(AltitudeSort.Name, "Name", "A to Z", "Z to A"),
+            new SortChoice(AltitudeSort.Project, "Project", "A to Z", "Z to A"),
+            new SortChoice(AltitudeSort.WindowStart, "Window start", "earliest first", "latest first"),
+            new SortChoice(AltitudeSort.WindowLength, "Window length", "shortest first", "longest first") { StartsDescending = true },
+            new SortChoice(AltitudeSort.Transit, "Transit time", "earliest first", "latest first"),
+            new SortChoice(AltitudeSort.Altitude, "Highest altitude", "lowest first", "highest first") { StartsDescending = true },
         };
 
         private SortChoice sort;
         public SortChoice Sort {
             get => sort ??= SortChoices[0];
-            set { if (value == null || value == sort) { return; } sort = value; RaisePropertyChanged(); Arrange(); }
+            set {
+                if (value == null || value == Sort) { return; }
+                sort = value;
+                descending = value.StartsDescending;
+                RaisePropertyChanged();
+                RaiseDirection();
+                Arrange();
+            }
+        }
+
+        private bool descending;
+        public bool Descending { get => descending; set { if (descending == value) { return; } descending = value; RaiseDirection(); Arrange(); } }
+        public string DirectionText => descending ? "▼" : "▲";
+        public string DirectionToolTip => $"{(descending ? "Descending" : "Ascending")}: {(descending ? Sort.Descending : Sort.Ascending)}. Click to reverse.";
+        public RelayCommand ReverseCommand { get; }
+
+        private void RaiseDirection() {
+            RaisePropertyChanged(nameof(Descending));
+            RaisePropertyChanged(nameof(DirectionText));
+            RaisePropertyChanged(nameof(DirectionToolTip));
         }
 
         private bool showInactive = true;
@@ -154,7 +191,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private AltitudeSky sky;
         public AltitudeSky Sky { get => sky; private set { sky = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(HasSky)); RaisePropertyChanged(nameof(NightText)); RaisePropertyChanged(nameof(Moon)); RaisePropertyChanged(nameof(RulesNote)); } }
         public bool HasSky => sky != null;
-        public MoonNight Moon => sky?.Moon;
+        /// <summary>While a peak is dragged, the moon of the evening reached, a moment behind.</summary>
+        public MoonNight Moon => preview != null ? dragMoon : sky?.Moon;
 
         private string profileName;
 
@@ -162,8 +200,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public string NightText {
             get {
                 if (sky == null) { return null; }
-                string head = $"{profileName} · {sky.Evening:ddd d MMM yyyy}";
-                return sky.Twilight.Astronomical is { } dark ? $"{head} · dark {dark.Dusk:HH:mm} – {dark.Dawn:HH:mm}" : $"{head} · no astronomical darkness";
+                string head = $"{profileName} · {preview?.Evening ?? sky.Evening:ddd d MMM yyyy}";
+                return (preview?.Twilight ?? sky.Twilight).Astronomical is { } dark ? $"{head} · dark {dark.Dusk:HH:mm} – {dark.Dawn:HH:mm}" : $"{head} · no astronomical darkness";
             }
         }
 
@@ -211,14 +249,10 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             int i = pins.FindIndex(p => Is(row.Target, p));
             if (i >= 0) {
                 pins.RemoveAt(i);
-                // Unpinning closes the filters too, as pinning opened them.
-                if (expanded.Remove((row.Target.Name, row.Target.Project))) { ApplyExpanded(); }
             } else {
                 if (pins.Count >= MaxPins) { pins.RemoveAt(0); }
                 int slot = Enumerable.Range(0, MaxPins).First(s => pins.All(p => p.Slot != s));
                 pins.Add((row.Target.Name, row.Target.Project, slot));
-                // A pinned target shows its filters, until collapsed.
-                if (row.HasFilters && expanded.Add((row.Target.Name, row.Target.Project))) { ApplyExpanded(); }
             }
             ApplyPins();
         }
@@ -261,6 +295,115 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             RaisePropertyChanged(nameof(HasPins));
             RaiseSpotlight();
         }
+
+        #region Dragging a peak to another date
+
+        private bool dragging;
+        private bool recompute;       // a computation was stopped by the drag, or asked for during it
+        private int drag;             // which drag it is
+        private int following;        // the drag FollowAsync is working for; 0: none
+        private Func<double, double?> horizon; // of the night on the chart
+        private MoonNight dragMoon;
+
+        private PeakPreview preview;
+        /// <summary>The curve being dragged, kept after the drag until its night is worked out; null otherwise.</summary>
+        public PeakPreview Preview {
+            get => preview;
+            private set {
+                if (preview == value) { return; }
+                bool toggled = (preview == null) != (value == null);
+                preview = value;
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(NightText));
+                if (toggled) { RaisePropertyChanged(nameof(Moon)); }
+            }
+        }
+
+        /// <summary>Starts dragging a target's peak from the night on the chart, and pins the target, so it stays drawn afterwards. Until it ends only the date and this curve change.</summary>
+        public bool BeginPeakDrag(AltitudeRow row) {
+            if (row == null || sky == null || preview != null) { return false; }
+            generation++; // whatever is being worked out would replace the chart during the drag
+            recompute = IsBusy;
+            IsBusy = false;
+            Progress = null;
+            dragging = true;
+            drag++;
+            dragMoon = sky.Moon;
+            if (!row.IsPinned) { Toggle(row); }
+            Preview = new PeakPreview(row, WithNight(row, row.Night), sky.Evening, sky.Twilight, AltitudeSkyCalculator.PeakOn(sky, row.Target, 0), !sky.HasMoonAvoidance && AvoidsMoon(row));
+            if (evening != sky.Evening) { evening = sky.Evening; recompute = true; RaiseEvening(); }
+            return true;
+        }
+
+        /// <summary>Goes to the date on which the target peaks this much later (or earlier) than on the night on the chart.</summary>
+        public void MovePeak(TimeSpan moved) {
+            if (!dragging) { return; }
+            int days = AltitudeSkyCalculator.DaysFor(moved);
+            if (sky.Evening.AddDays(days) == evening) { return; }
+            ShowPeak(preview.Row, days, preview.Twilight);
+            _ = FollowAsync(drag);
+        }
+
+        /// <summary>Ends the drag and works out every target on the date reached.</summary>
+        public Task EndPeakDrag() {
+            if (!dragging) { return Task.CompletedTask; }
+            dragging = false;
+            if (evening != sky.Evening || recompute) { return ComputeAsync(); }
+            Preview = null;
+            return Task.CompletedTask;
+        }
+
+        private static AltitudeRow WithNight(AltitudeRow row, TargetNight night) => new(row.Number, night) { Pin = row.Pin };
+        private static bool AvoidsMoon(AltitudeRow row) => row.Target.Filters.Any(f => f.MoonAvoidance);
+
+        /// <param name="twilight">With the chart's dates.</param>
+        private void ShowPeak(AltitudeRow row, int days, NightTwilight twilight) {
+            var night = AltitudeSkyCalculator.OnDate(sky, row.Target, days, AltitudeSkyCalculator.Shifted(twilight, days), horizon);
+            var date = sky.Evening.AddDays(days);
+            if (evening != date) { evening = date; RaiseEvening(); }
+            Preview = new PeakPreview(row, WithNight(row, night), date, twilight, AltitudeSkyCalculator.PeakOn(sky, row.Target, days), filterRules != null && AvoidsMoon(row));
+        }
+
+        /// <summary>
+        /// Follows the drag in the background, one date at a time, skipping those passed meanwhile: each date's twilight and moon, and once
+        /// the pointer rests, the target's windows by the full rules, whose moon avoidance is too slow to follow the mouse.
+        /// </summary>
+        private async Task FollowAsync(int mine) {
+            if (following == mine) { return; }
+            following = mine;
+            bool On(DateTime date) => dragging && drag == mine && evening == date;
+            try {
+                var (night, target, land) = (sky, preview.Row.Target, horizon);
+                IFilterRules rules = null; // its own: they aren't safe to share with a computation still running
+                while (dragging && drag == mine) {
+                    var date = evening;
+                    int days = (date - night.Evening).Days;
+                    var (twilight, moon) = await Task.Run(() => {
+                        var tw = twilightCalculator.NightOf(date.AddHours(12), night.Site, TwilightKind.Civil);
+                        var (from, to) = AltitudeSkyCalculator.Range(date, tw);
+                        try { return (tw, moonCalculator?.Night(from, to, night.Site)); } catch (Exception) { return (tw, null); } // logged when the night is worked out
+                    });
+                    if (!dragging || drag != mine) { return; }
+                    dragMoon = moon;
+                    RaisePropertyChanged(nameof(Moon));
+                    ShowPeak(preview.Row, (evening - night.Evening).Days, AltitudeSkyCalculator.Shifted(twilight, -days));
+                    if (!On(date)) { continue; }
+                    await Task.Delay(150);
+                    if (!On(date)) { continue; }
+                    var full = await Task.Run(() => AltitudeSkyCalculator.OnDate(night, target, days, twilight, land, moonPosition, t => sunAltitude(t, night.Site),
+                                                                                  rules ??= filterRules?.Invoke(night.Site)));
+                    if (!On(date)) { continue; }
+                    Preview = preview with { Shown = WithNight(preview.Row, full), MoonPending = false };
+                    break;
+                }
+                if (following == mine) { following = 0; }
+            } catch (Exception ex) {
+                // Not tried again during this drag.
+                Logger.Warning($"{Prefix} the drag shows no exact twilight or moon avoidance: {ex.Message}");
+            }
+        }
+
+        #endregion
 
         private string progress;
         /// <summary>What is still being worked out, such as moon avoidance.</summary>
@@ -305,6 +448,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         /// at once, then with it, which asks TS about the moon and takes a few seconds.
         /// </summary>
         internal async Task ComputeAsync() {
+            if (dragging) { recompute = true; return; } // when the drag ends
             int mine = ++generation;
             var date = Evening;
             IsBusy = true;
@@ -326,6 +470,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 if (mine != generation) { return; }
                 profileName = source.ProfileName;
                 Error = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : null;
+                horizon = source.Horizon;
                 Sky = first;
                 Arrange();
                 if (!moonLater) { return; }
@@ -340,7 +485,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 Logger.Error($"{Prefix} could not work out {date:yyyy-MM-dd}: {ex}");
                 Error = $"The altitudes could not be worked out: {ex.Message}";
             } finally {
-                if (mine == generation) { IsBusy = false; Progress = null; }
+                if (mine == generation) { IsBusy = false; Progress = null; Preview = null; }
             }
         }
 
@@ -348,7 +493,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private void Arrange() {
             if (sky == null) { return; }
             hovered = null;
-            Rows = AltitudeRow.Build(sky.Targets, Sort.Sort, showInactive);
+            Preview = null;
+            Rows = AltitudeRow.Build(sky.Targets, Sort.Sort, showInactive, descending);
             RaisePropertyChanged(nameof(Hovered));
             ApplyExpanded();
             ApplyPins();

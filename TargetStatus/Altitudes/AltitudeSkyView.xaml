@@ -157,14 +157,19 @@
                 <TextBlock Style="{StaticResource Caption}" Text="Night of" />
                 <StackPanel Orientation="Horizontal">
                     <Button Style="{StaticResource PlanButton}" Content="◀" Command="{Binding PreviousCommand}" ToolTip="The night before" />
-                    <DatePicker Width="130" Height="26" Margin="0,0,6,0" SelectedDate="{Binding Evening}" ToolTip="The evening the night starts on" />
+                    <Button x:Name="DateButton" Style="{StaticResource PlanButton}" MinWidth="110" Content="{Binding EveningText}" Click="Calendar_Click"
+                            ToolTip="The evening the night starts on. Click for the moon calendar." />
                     <Button Style="{StaticResource PlanButton}" Content="▶" Command="{Binding NextCommand}" ToolTip="The night after" />
                     <Button Style="{StaticResource PlanButton}" Content="Tonight" Command="{Binding TonightCommand}" ToolTip="The night that starts this evening: today's date" />
                 </StackPanel>
             </StackPanel>
             <StackPanel Margin="0,0,16,8">
                 <TextBlock Style="{StaticResource Caption}" Text="Order" />
-                <ComboBox Width="130" Height="26" ItemsSource="{Binding SortChoices}" SelectedItem="{Binding Sort}" ToolTip="Order of the list; the numbers on the chart follow it" />
+                <StackPanel Orientation="Horizontal">
+                    <ComboBox Width="130" Height="26" Margin="0,0,6,0" ItemsSource="{Binding SortChoices}" SelectedItem="{Binding Sort}"
+                              ToolTip="Order of the list; the numbers on the chart follow it" />
+                    <Button Style="{StaticResource PlanButton}" Margin="0" Content="{Binding DirectionText}" Command="{Binding ReverseCommand}" ToolTip="{Binding DirectionToolTip}" />
+                </StackPanel>
             </StackPanel>
             <StackPanel Margin="0,0,0,8" Orientation="Horizontal" VerticalAlignment="Bottom">
                 <ToggleButton Style="{StaticResource PlanToggle}" Content="Inactive targets" IsChecked="{Binding ShowInactive}"
@@ -187,8 +192,27 @@
             <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" FontSize="11" Opacity="0.65" VerticalAlignment="Center" />
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{Binding NightText}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <plan:MoonIcon Moon="{Binding Moon}" Width="20" Height="20" Margin="14,0,6,0" />
-                <TextBlock Text="{Binding Moon.Text}" VerticalAlignment="Center" />
+                <Button x:Name="MoonButton" Click="Calendar_Click" Cursor="Hand" Margin="8,0,0,0" ToolTip="Moon calendar: pick a night by its moon">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="Transparent" Background="Transparent" Padding="5,1">
+                                <StackPanel Orientation="Horizontal">
+                                    <plan:MoonIcon Moon="{Binding Moon}" Width="20" Height="20" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding Moon.Text}" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" /></Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" /></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+                <!-- Under whichever button opened it; picking a day, a click outside or Esc closes it. -->
+                <Popup x:Name="CalendarPopup" Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True" Opened="Calendar_Opened" Closed="Calendar_Closed"
+                       PreviewKeyDown="Calendar_KeyDown" ButtonBase.Click="Calendar_Picked">
+                    <plan:MoonCalendarView DataContext="{Binding Calendar}" />
+                </Popup>
             </StackPanel>
         </DockPanel>
 
@@ -209,7 +233,7 @@
 
             <!-- The target in the spotlight, or how to put one there. As tall as the chart whatever it holds, so nothing below
                  moves as the spotlight changes; a long list of filters scrolls inside it. -->
-            <Border Margin="0,0,8,0" Padding="8,6,2,6" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Top"
+            <Border x:Name="Card" Margin="0,0,8,0" Padding="8,6,2,6" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Top"
                     Height="{Binding Height, ElementName=Chart}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,6,0">
                 <Grid>
@@ -230,7 +254,7 @@
                         <TextBlock Text="{Binding Spotlight.RulesText}" FontSize="11" TextWrapping="Wrap" Opacity="0.85" />
                     </StackPanel>
                     <TextBlock x:Name="Hint" TextWrapping="Wrap" Opacity="0.7" FontSize="11.5"
-                               Text="Every target is a faint line. Click a target in the list, the strip or the chart to pin it: it is drawn in its own colour with its imaging window shaded green. Pin up to six to compare; click again to unpin. Hovering shows a target without pinning it. The + beside a target opens its filters (− closes them), each with its own window after darkness and moon avoidance.">
+                               Text="Every target is a faint line. Click a target in the list, the strip or the chart to pin it: it is drawn in its own colour with its imaging window shaded green. Pin up to six to compare; click again to unpin. Hovering shows a target without pinning it. Drag the dot at a curve's peak, or a target's row in the strip, left or right to find the date it peaks at that time. The + beside a target opens its filters (− closes them), each with its own window after darkness and moon avoidance.">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />

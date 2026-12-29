@@ -111,7 +111,20 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public string RulesSource { get; init; }
         /// <summary>Whether moon avoidance was applied (false in the quick first pass, or without Target Scheduler).</summary>
         public bool HasMoonAvoidance { get; init; }
+        public ObserverSite Site { get; init; }
+        /// <summary>Local sidereal time at <see cref="From"/>, in hours.</summary>
+        public double SiderealAtFrom { get; init; }
     }
+
+    /// <summary>
+    /// A target on another evening while its peak is dragged, laid over the night on the chart: every time is the local clock
+    /// time on that evening, given the date it has on the chart's night.
+    /// </summary>
+    /// <param name="Row">The row being dragged.</param>
+    /// <param name="Shown">The same target on the evening reached.</param>
+    /// <param name="Peak">Its transit; it may lie outside the chart.</param>
+    /// <param name="MoonPending">Its windows don't take moon avoidance into account yet.</param>
+    public sealed record PeakPreview(AltitudeRow Row, AltitudeRow Shown, DateTime Evening, NightTwilight Twilight, SkyPoint Peak, bool MoonPending);
 
     /// <summary>The moon avoidance verdict for an exposure at a moment, and the separation it needed then (if known).</summary>
     public sealed record MoonVerdict(bool Rejected, double? Needed);
@@ -136,11 +149,34 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
     }
 
     /// <summary>
+    /// Darkness from a night's known dusk and dawn, no moon avoidance: quick enough to follow the mouse. Leaves out the
+    /// templates' minutes offsets, and estimates sunset from the length of twilight.
+    /// </summary>
+    internal sealed class TwilightOnly : IFilterRules {
+        private readonly NightTwilight night;
+        public TwilightOnly(NightTwilight night) { this.night = night; }
+        public string Source => null;
+        public MoonVerdict Moon(DateTime time, SkyTarget target, FilterPlan plan) => null;
+
+        public bool? DarkEnough(DateTime time, FilterPlan plan) {
+            var dark = plan.Twilight switch {
+                TwilightLevel.Nighttime => night.Astronomical, TwilightLevel.Astronomical => night.Nautical, _ => night.Civil,
+            };
+            if (dark == null) { return false; }
+            var margin = plan.Twilight != TwilightLevel.Civil ? TimeSpan.Zero
+                       : night.Nautical is { } n ? (n.Dusk - dark.Dusk) * (5.167 / 6) : TimeSpan.FromMinutes(30);
+            return time >= dark.Dusk - margin && time <= dark.Dawn + margin;
+        }
+    }
+
+    /// <summary>
     /// Altitudes and imaging windows of all of Target Scheduler's targets over a night, per target and per filter. Display
     /// only: TS decides what to image, and also applies rules not modelled here (humidity, exposure plan completion).
     /// </summary>
     public static class AltitudeSkyCalculator {
         private const double SiderealRate = 1.00273790935;
+        /// <summary>How much earlier a target transits each day: 3 min 56 s.</summary>
+        internal static readonly TimeSpan DailyShift = TimeSpan.FromHours(24 - 24 / SiderealRate);
         internal static readonly TimeSpan Step = TimeSpan.FromMinutes(5);
 
         /// <summary>The sun's altitude at which each level's darkness starts: TS uses NINA's sunset and twilight times.</summary>
@@ -172,11 +208,13 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         /// <param name="moonPosition">The moon's position of date.</param>
         /// <param name="sunAltitude">The sun's altitude at a time, for darkness when <paramref name="rules"/> doesn't say.</param>
         /// <param name="rules">The filters' darkness and moon avoidance rules; null: darkness from the sun, no moon avoidance.</param>
+        /// <param name="range">The times to cover; null: the night's own (<see cref="Range"/>).</param>
         public static AltitudeSky Compute(DateTime evening, IReadOnlyList<SkyTarget> targets, ObserverSite site, NightTwilight twilight, MoonNight moon,
                                           Func<double, double?> horizon, Func<DateTime, ObserverSite, SkyPosition> moonPosition,
-                                          Func<DateTime, double> sunAltitude, Func<DateTime, double, double> siderealTime = null, IFilterRules rules = null) {
+                                          Func<DateTime, double> sunAltitude, Func<DateTime, double, double> siderealTime = null, IFilterRules rules = null,
+                                          (DateTime From, DateTime To)? range = null) {
             siderealTime ??= (t, longitude) => AstroUtil.GetLocalSiderealTime(t, longitude);
-            var (from, to) = Range(evening, twilight);
+            var (from, to) = range ?? Range(evening, twilight);
             var times = new List<DateTime>();
             for (var t = from; t <= to; t += Step) { times.Add(t); }
             double lst = siderealTime(from, site.Longitude);
@@ -221,8 +259,47 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 };
             }).ToList();
             return new AltitudeSky(evening.Date, from, to, twilight ?? NightTwilight.None, moon, nights) {
-                RulesSource = rules?.Source, HasMoonAvoidance = rules != null && rules is not WithoutMoon,
+                RulesSource = rules?.Source, HasMoonAvoidance = rules != null && rules is not WithoutMoon, Site = site, SiderealAtFrom = lst,
             };
+        }
+
+        /// <summary>How many days later a target peaks this much later in the night (negative: earlier in the year).</summary>
+        public static int DaysFor(TimeSpan moved) => (int)Math.Round(-(moved / DailyShift));
+
+        /// <summary>A target's transit some days from the night on the chart, at the clock time it has then.</summary>
+        public static SkyPoint PeakOn(AltitudeSky sky, SkyTarget target, int days) {
+            var from = sky.From.AddDays(days);
+            double wait = ((target.RaHours - SiderealOn(sky, from)) % 24 + 24) % 24 / SiderealRate;
+            var transit = from.ToUniversalTime().AddHours(wait).ToLocalTime().AddDays(-days);
+            return new SkyPoint(DateTime.SpecifyKind(transit, sky.From.Kind), AstroUtil.GetAltitude(0, sky.Site.Latitude, target.DecDegrees));
+        }
+
+        /// <summary>Sidereal time worked out from the night's own, without asking NINA.</summary>
+        private static double SiderealOn(AltitudeSky sky, DateTime t) =>
+            sky.SiderealAtFrom + SiderealRate * (t.ToUniversalTime() - sky.From.ToUniversalTime()).TotalHours;
+
+        /// <summary>
+        /// One target some days from the night on the chart, with its windows, over the chart's hours and with the chart's dates.
+        /// Without <paramref name="moonPosition"/> it is quick enough to follow the mouse: darkness comes from the twilight given, and
+        /// moon avoidance and the moon's angle are left out.
+        /// </summary>
+        /// <param name="twilight">That evening's twilight, with its real dates.</param>
+        public static TargetNight OnDate(AltitudeSky sky, SkyTarget target, int days, NightTwilight twilight, Func<double, double?> horizon,
+                                         Func<DateTime, ObserverSite, SkyPosition> moonPosition = null, Func<DateTime, double> sunAltitude = null, IFilterRules rules = null) {
+            bool quick = moonPosition == null;
+            var night = Compute(sky.Evening.AddDays(days), new[] { target }, sky.Site, twilight, null, horizon, quick ? (_, _) => new SkyPosition(0, 0) : moonPosition,
+                                quick ? _ => -90 : sunAltitude, (t, _) => SiderealOn(sky, t), quick ? new TwilightOnly(twilight) : rules,
+                                (sky.From.AddDays(days), sky.To.AddDays(days))).Targets[0];
+            List<ImagingWindow> Move(IReadOnlyList<ImagingWindow> windows) => windows.Select(w => w with { Start = w.Start.AddDays(-days), End = w.End.AddDays(-days) }).ToList();
+            return new TargetNight(target, night.Moments.Select(m => m with { Time = m.Time.AddDays(-days) }).ToList(), Move(night.Windows)) {
+                Filters = night.Filters.Select(f => f with { Windows = Move(f.Windows) }).ToList(),
+            };
+        }
+
+        /// <summary>The same clock times, some days away.</summary>
+        public static NightTwilight Shifted(NightTwilight twilight, int days) {
+            DarkPeriod Move(DarkPeriod p) => p == null ? null : new DarkPeriod(p.Dusk.AddDays(days), p.Dawn.AddDays(days));
+            return new NightTwilight(Move(twilight.Civil), Move(twilight.Nautical), Move(twilight.Astronomical));
         }
 
         /// <summary>Why the target can't be imaged at this moment whatever the filter, the first rule it fails; null if none.</summary>
