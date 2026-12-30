@@ -20,6 +20,8 @@ namespace Nina.Plugin.TargetStatus.Data {
     public sealed record TsSkyTarget(string Name, string ProjectName, bool TargetActive, int ProjectState, double RaHours, double DecDegrees, int EpochCode,
                                      double MinAltitude, double MaxAltitude, bool UseCustomHorizon, double HorizonOffset, double MeridianWindowMinutes,
                                      double MinimumMinutes, int? TwilightLevel) {
+        /// <summary>Position angle, degrees.</summary>
+        public double Rotation { get; init; }
         /// <summary>One entry per exposure template its enabled exposure plans use, in plan order.</summary>
         public IReadOnlyList<TsFilterPlan> Filters { get; init; } = Array.Empty<TsFilterPlan>();
     }
@@ -154,7 +156,8 @@ SELECT t.Id, t.name, p.name, IFNULL(t.active, 0), IFNULL(p.state, 0), t.ra, t.de
        IFNULL(p.minimumaltitude, 0), IFNULL(p.maximumAltitude, 0), IFNULL(p.usecustomhorizon, 0), IFNULL(p.horizonoffset, 0),
        IFNULL(p.meridianwindow, 0), IFNULL(p.minimumtime, 0),
        (SELECT MAX(et.twilightlevel) FROM exposureplan ep JOIN exposuretemplate et ON et.Id = ep.exposureTemplateId
-        WHERE ep.targetid = t.Id AND IFNULL(ep.enabled, 1) = 1)
+        WHERE ep.targetid = t.Id AND IFNULL(ep.enabled, 1) = 1),
+       IFNULL(t.rotation, 0)
 FROM target t
 JOIN project p ON p.Id = t.projectid
 WHERE lower(p.profileId) = lower(@profileId)
@@ -168,7 +171,7 @@ ORDER BY p.name, t.name";
                     ids.Add(Convert.ToInt64(r.GetValue(0)));
                     list.Add(new TsSkyTarget(Convert.ToString(r.GetValue(1)), Convert.ToString(r.GetValue(2)), Convert.ToInt64(r.GetValue(3)) != 0,
                         Convert.ToInt32(r.GetValue(4)), D(4), D(5), Convert.ToInt32(r.GetValue(7)), D(7), D(8), Convert.ToInt64(r.GetValue(10)) != 0, D(10), D(11), D(12),
-                        r.IsDBNull(14) ? null : Convert.ToInt32(r.GetValue(14))));
+                        r.IsDBNull(14) ? null : Convert.ToInt32(r.GetValue(14))) { Rotation = D(14) });
                 }
                 r.Close();
                 var filters = LoadFilterPlans(conn, profileId);

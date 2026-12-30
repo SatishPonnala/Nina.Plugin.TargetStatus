@@ -46,6 +46,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         /// <summary>Null when the target and its project are active; otherwise why TS won't image it ("project inactive").</summary>
         public string Inactive { get; init; }
         public bool IsActive => Inactive == null;
+        /// <summary>One of the user's own targets, which Target Scheduler doesn't know.</summary>
+        public bool IsMine { get; init; }
         public double MinAltitude { get; init; }
         /// <summary>0: no maximum.</summary>
         public double MaxAltitude { get; init; }
@@ -64,6 +66,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public double CatalogRaHours { get; init; }
         public double CatalogDecDegrees { get; init; }
         public int EpochCode { get; init; } = 2;
+        /// <summary>Position angle in degrees, for Framing.</summary>
+        public double Rotation { get; init; }
     }
 
     /// <summary>A target at one moment; <see cref="Blocked"/> says why it can't be imaged then (null: at least one filter can).</summary>

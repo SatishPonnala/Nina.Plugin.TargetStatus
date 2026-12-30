@@ -137,6 +137,8 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- The user's own targets; the view sets it to the charts' colour for the theme. -->
+        <SolidColorBrush x:Key="MineBrush" Color="#38C6F4" />
         <Style x:Key="Dimmed" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -144,6 +146,9 @@
                 <DataTrigger Binding="{Binding IsActive}" Value="False">
                     <Setter Property="Opacity" Value="0.5" />
                     <Setter Property="FontStyle" Value="Italic" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsMine}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource MineBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -182,6 +187,8 @@
                 </ToggleButton>
                 <Button Style="{StaticResource PlanButton}" Content="Clear pins" Command="{Binding ClearPinsCommand}" ToolTip="Take every pinned target off the chart"
                         Visibility="{Binding HasPins, Converter={StaticResource BoolToVis}}" />
+                <Button x:Name="MyTargetsButton" Style="{StaticResource PlanButton}" Content="+ My targets" Click="MyTargets_Click"
+                        ToolTip="Add targets that aren't in Target Scheduler, by coordinates or name" />
                 <Button Style="{StaticResource PlanButton}" Content="Refresh" Command="{Binding RefreshCommand}" ToolTip="Read Target Scheduler's targets again" />
                 <ninactrl:LoadingControl Width="20" Height="20" Margin="4,0" VerticalAlignment="Center" LoadingImageBrush="{DynamicResource PrimaryBrush}"
                                          Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
@@ -241,7 +248,9 @@
                         <TextBlock FontWeight="SemiBold" TextWrapping="Wrap">
                             <Run Text="{Binding Spotlight.Number, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Spotlight.Name, Mode=OneWay}" />
                         </TextBlock>
-                        <TextBlock Text="{Binding Spotlight.Subtitle}" FontSize="11" Opacity="0.7" TextWrapping="Wrap" Margin="0,1,0,8" />
+                        <TextBlock Text="{Binding Spotlight.Subtitle}" FontSize="11" Opacity="0.7" TextWrapping="Wrap" Margin="0,1,0,6" />
+                        <Button Style="{StaticResource PlanButton}" Content="Open in Framing" Command="{Binding OpenInFramingCommand}" HorizontalAlignment="Left" Margin="0,0,0,8"
+                                ToolTip="Go to NINA's Framing tab with this target. With several pinned, it is the last one pinned." />
                         <TextBlock Style="{StaticResource Caption}" Text="Imaging window" />
                         <TextBlock Text="{Binding Spotlight.WindowsDetail}" TextWrapping="Wrap" Margin="0,0,0,8" />
                         <StackPanel Visibility="{Binding Spotlight.HasFilters, Converter={StaticResource BoolToVis}}">
@@ -324,6 +333,21 @@
                                         </Rectangle.Style>
                                     </Rectangle>
                                 </Grid>
+                            </Border>
+                            <!-- The user's own targets have no filters; a bin takes the place of the +. -->
+                            <Border Grid.Column="1" Tag="delete" Width="16" Height="16" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    ToolTip="Delete this target from My targets">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Opacity" Value="0.7" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1" /></Trigger>
+                                            <DataTrigger Binding="{Binding IsMine}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Path Width="11" Height="12" Stretch="Uniform" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.1"
+                                      Data="M0,2.5 H10 M3.5,2.5 V0.5 H6.5 V2.5 M1.2,2.5 L1.8,11.5 H8.2 L8.8,2.5 M3.8,4.8 V9.3 M6.2,4.8 V9.3" />
                             </Border>
                             <TextBlock Grid.Column="2" Text="{Binding Number}" Style="{StaticResource Dimmed}" Opacity="0.6" HorizontalAlignment="Right" Margin="0,0,6,0" />
                             <TextBlock Grid.Column="3" Text="{Binding Name}" Style="{StaticResource Dimmed}" TextTrimming="CharacterEllipsis" />

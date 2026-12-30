@@ -10,6 +10,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
     /// NINA's PaneTemplateSelector (NINA/Utility/PaneTemplateSelector.cs) finds a plugin panel's template with
     /// exactly <c>item.GetType().FullName + "_Dockable"</c>. A panel whose key doesn't match shows its type name instead.
     /// </summary>
+    [Collection("Windows")] // makes WPF controls
     public class TemplateKeyTests {
 
         [Theory]

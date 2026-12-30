@@ -368,14 +368,15 @@ namespace Nina.Plugin.TargetStatus.Tests {
         }
 
         [Fact]
-        public async Task ViewModel_DraggingAPeak_MovesOnlyTheDate_UntilLetGo() {
+        public Task ViewModel_DraggingAPeak_MovesOnlyTheDate_UntilLetGo() => OneThread.Run(async () => {
             int loads = 0;
-            var vm = new AltitudeSkyViewModel(() => { loads++; return new AltitudeSource("Home", Site, null, new[] { Target("A", ra: 6), Target("B", ra: 8) }); },
+            var vm = new AltitudeSkyViewModel(() => { System.Threading.Interlocked.Increment(ref loads); return new AltitudeSource("Home", Site, null, new[] { Target("A", ra: 6), Target("B", ra: 8) }); },
                 new TwilightCalculator((_, from, _) => (from.Date.AddHours(18), from.Date.AddHours(30))), new MoonCalculator((_, _) => 20, (_, _) => (0.5, true)),
                 Moon, (_, _) => -30, () => Midnight, Sidereal);
             Assert.False(vm.BeginPeakDrag(null));
             vm.Activate();
             await vm.ComputeAsync();
+            for (int i = 0; i < 100 && System.Threading.Volatile.Read(ref loads) < 2; i++) { await Task.Delay(20); }   // Activate's own may still be loading
             int before = loads;
             var night = vm.Sky;
             var peakOfB = vm.Rows[1].Night.Highest.Time;
@@ -422,7 +423,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.Null(vm.Preview);
             Assert.Equal(before + 1, loads);
             Assert.Equal(new[] { "A" }, vm.Pinned.Select(r => r.Name));   // dragging a pinned target doesn't unpin it
-        }
+        });
 
         [Theory]
         [InlineData(2)]   // before noon the tab opens on yesterday's evening
@@ -653,13 +654,13 @@ namespace Nina.Plugin.TargetStatus.Tests {
             cmd.CommandText = @"
 CREATE TABLE project (Id INTEGER NOT NULL, profileId TEXT NOT NULL, name TEXT NOT NULL, state INTEGER, minimumtime INTEGER, minimumaltitude REAL,
   usecustomhorizon INTEGER, horizonoffset REAL, meridianwindow INTEGER, maximumAltitude REAL DEFAULT 0, PRIMARY KEY(Id));
-CREATE TABLE target (Id INTEGER NOT NULL, name TEXT NOT NULL, active INTEGER NOT NULL, ra REAL, dec REAL, epochcode INTEGER NOT NULL, projectid INTEGER, PRIMARY KEY(Id));
+CREATE TABLE target (Id INTEGER NOT NULL, name TEXT NOT NULL, active INTEGER NOT NULL, ra REAL, dec REAL, epochcode INTEGER NOT NULL, projectid INTEGER, rotation REAL DEFAULT 12.5, PRIMARY KEY(Id));
 CREATE TABLE exposuretemplate (Id INTEGER NOT NULL, profileId TEXT NOT NULL, name TEXT NOT NULL, filtername TEXT NOT NULL, twilightlevel INTEGER,
   minutesOffset INTEGER, moonavoidanceenabled INTEGER, moonavoidanceseparation REAL, moonavoidancewidth INTEGER, moonrelaxscale REAL, moonrelaxmaxaltitude REAL,
   moonrelaxminaltitude REAL, moondownenabled INTEGER, PRIMARY KEY(Id));
 CREATE TABLE exposureplan (Id INTEGER NOT NULL, profileId TEXT NOT NULL, targetid INTEGER, exposureTemplateId INTEGER, enabled INTEGER DEFAULT 1, PRIMARY KEY(Id));
 INSERT INTO project VALUES (1, @p, 'Active', 1, 30, 25, 1, 5, 60, 80), (2, @p, 'Shelved', 2, 0, 0, 0, 0, 0, 0), (3, 'other', 'Theirs', 1, 0, 0, 0, 0, 0, 0);
-INSERT INTO target VALUES (10, 'M 31', 1, 0.71, 41.3, 2, 1), (11, 'Off', 0, 5.5, -5, 2, 1), (20, 'M 81', 1, 9.9, 69, 2, 2), (21, 'No position', 1, NULL, NULL, 2, 2),
+INSERT INTO target (Id, name, active, ra, dec, epochcode, projectid) VALUES (10, 'M 31', 1, 0.71, 41.3, 2, 1), (11, 'Off', 0, 5.5, -5, 2, 1), (20, 'M 81', 1, 9.9, 69, 2, 2), (21, 'No position', 1, NULL, NULL, 2, 2),
   (30, 'Theirs', 1, 1, 1, 2, 3);
 INSERT INTO exposuretemplate VALUES (100, @p, 'L', 'L', 0, 0, 1, 120, 14, 2, 5, -15, 1), (101, @p, 'Ha', 'Ha', 2, -10, 0, 0, 0, 0, 0, 0, 0),
   (102, @p, 'O', 'O', 3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
@@ -673,7 +674,7 @@ INSERT INTO exposureplan VALUES (1, @p, 10, 100, 1), (2, @p, 10, 101, 1), (3, @p
             var list = new TsDatabase(path).LoadSkyTargets(Profile.ToUpperInvariant());
             Assert.Equal(new[] { "M 31", "Off", "M 81" }, list.Select(t => t.Name));
             var m31 = list[0];
-            Assert.Equal(new TsSkyTarget("M 31", "Active", true, 1, 0.71, 41.3, 2, 25, 80, true, 5, 60, 30, 2) { Filters = m31.Filters }, m31); // the disabled civil plan doesn't count
+            Assert.Equal(new TsSkyTarget("M 31", "Active", true, 1, 0.71, 41.3, 2, 25, 80, true, 5, 60, 30, 2) { Rotation = 12.5, Filters = m31.Filters }, m31); // the disabled civil plan doesn't count
             // Each template of an enabled plan once (L is in two plans), with its darkness and moon settings.
             Assert.Equal(new[] {
                 new TsFilterPlan("L", "L", 0, 0, true, 120, 14, 2, 5, -15, true),

@@ -1,12 +1,15 @@
 using NINA.Core.Utility;
+using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Plugin;
 using NINA.Plugin.Interfaces;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.Mediator;
+using NINA.WPF.Base.Interfaces.ViewModel;
 using Nina.Plugin.TargetStatus.Altitudes;
 using Nina.Plugin.TargetStatus.Dockables;
+using Nina.Plugin.TargetStatus.MyTargets;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using Nina.Plugin.TargetStatus.Sequence;
 using Nina.Plugin.TargetStatus.Session;
@@ -29,7 +32,9 @@ namespace Nina.Plugin.TargetStatus {
         [ImportingConstructor]
         public TargetStatusPlugin(IProfileService profileService, ISequenceMediator sequenceMediator, IMessageBroker messageBroker, IImageSaveMediator imageSaveMediator,
                                   ISafetyMonitorMediator safetyMonitorMediator, IFilterWheelMediator filterWheelMediator,
-                                  IImagingMediator imagingMediator, ISwitchMediator switchMediator, IWeatherDataMediator weatherDataMediator) {
+                                  IImagingMediator imagingMediator, ISwitchMediator switchMediator, IWeatherDataMediator weatherDataMediator,
+                                  ITelescopeMediator telescopeMediator, IPlanetariumFactory planetariumFactory, IApplicationMediator applicationMediator,
+                                  IFramingAssistantVM framingAssistant) {
             try {
                 // Target Scheduler's plan of the night, for the Session Timeline.
                 planMonitor = new PlanMonitor(profileService, sequenceMediator, messageBroker);
@@ -65,7 +70,8 @@ namespace Nina.Plugin.TargetStatus {
                 Logger.Error($"TargetStatus: NightPlan: could not start: {ex}");
             }
             try {
-                Altitudes = AltitudeSkyViewModel.ForNina(profileService);
+                Altitudes = AltitudeSkyViewModel.ForNina(profileService,
+                    new NinaTargetExchange(profileService, telescopeMediator, planetariumFactory, applicationMediator, framingAssistant));
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: Altitudes: could not start: {ex}");
             }

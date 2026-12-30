@@ -1,4 +1,5 @@
 using NINA.Core.Utility;
+using Nina.Plugin.TargetStatus.MyTargets;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using OxyPlot;
 using System;
@@ -166,13 +167,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 AltitudeSkyChart.MoveCursor(Chart.Model, pointer);
                 AltitudeSkyChart.MoveCursor(Strip.Model, pointer);
                 Names.SelectedItem = Windows.SelectedItem = vm.Hovered;
-                Legend.ItemsSource = LegendItems(colors, vm.ShowMoon && sky.Moon != null, rows.Any(r => r.HasFilters));
+                Legend.ItemsSource = LegendItems(colors, vm.ShowMoon && sky.Moon != null, rows.Any(r => r.HasFilters), rows.Any(r => r.IsMine));
+                Resources["MineBrush"] = Solid(AltitudeSkyChart.MineColor(colors));
             } catch (Exception ex) {
                 Logger.Error($"TargetStatus: Altitudes: could not draw the charts: {ex}");
             }
         }
 
-        private static List<LegendItem> LegendItems(ChartColors colors, bool moon, bool filters) {
+        private static List<LegendItem> LegendItems(ChartColors colors, bool moon, bool filters, bool mine) {
             var green = NightPlanChart.AllowedColor(colors);
             var items = new List<LegendItem> {
                 new("Imaging window", Solid(green)),
@@ -181,6 +183,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 new("Inactive target", Dashed(green)),
                 new("Window too short", Outline(green)),
             };
+            if (mine) { items.Insert(1, new("My target", Solid(AltitudeSkyChart.MineColor(colors)))); }
             if (filters) { items.Add(new("Filter window (+)", Solid(FilterColors.For("Ha")))); }
             if (moon) { items.Add(new("Moon", Dashed(NightPlanChart.MoonColor(colors)))); }
             return items;
@@ -241,6 +244,16 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 ((TextBlock)tag.Child).Text = $"{time:HH:mm}";
                 Canvas.SetLeft(tag, at - tag.Width / 2);
             }
+        }
+
+        private void MyTargets_Click(object sender, RoutedEventArgs e) {
+            if (vm?.MyTargets is { } mine) { MyTargetsWindow.Open(mine, this); }
+        }
+
+        /// <summary>Asks first: the icon is beside where a click pins the target.</summary>
+        private void ConfirmDelete(AltitudeRow row) {
+            var answer = NINA.Core.MyMessageBox.MyMessageBox.Show($"Delete {row.Name} from My targets?", "My targets", MessageBoxButton.YesNo, MessageBoxResult.No);
+            if (answer == MessageBoxResult.Yes) { vm?.Delete(row); }
         }
 
         #region Moon calendar
@@ -435,13 +448,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         }
 
         /// <summary>The list doesn't select on its own: a click pins the target, or unpins it.</summary>
-        /// <remarks>The chevron opens or closes the target's filters instead.</remarks>
+        /// <remarks>The + opens or closes the target's filters instead, and the bin deletes one of the user's own.</remarks>
         private void Row_Click(object sender, MouseButtonEventArgs e) {
             var element = ItemOf(sender, e);
             if (vm == null || element == null || TargetOf(element.DataContext) is not { } row) { return; }
             e.Handled = true;
             for (var d = e.OriginalSource as DependencyObject; d != null && d != element; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)) {
                 if (d is FrameworkElement { Tag: "expand" }) { vm.ToggleExpanded(row); return; }
+                if (d is FrameworkElement { Tag: "delete" }) { Dispatcher.InvokeAsync(() => ConfirmDelete(row)); return; }
             }
             vm.Toggle(row);
         }

@@ -294,7 +294,29 @@ would be a tangle, so the tab draws them to stay readable:
   bright"); hover the chart for each filter's state at that moment. The card lists every filter's window.
 - **Inactive targets** (disabled, or in a draft, inactive or closed project) are dimmed, italic and dashed. **Inactive targets** hides them.
 
-**The imaging window** is when all of these hold, each read from TS's database (read-only):
+**My targets.** **+ My targets** opens a window to add targets that aren't in Target Scheduler. Type or paste either
+
+- coordinates (J2000): `22h 57m 26s · +62° 33′ 25″`, `22 57 26.4, +62 33 25.2` or `22:57:26.4 +62:33:25.2` in hours and degrees, or `344.36, 62.557`
+  in degrees (labels such as "RA", "Dec" or "Sexagesimal:" are ignored); or
+- a designation or name: `Sh2-155`, `Sh2-155 Cave Nebula`, `California Nebula`. It is looked up in the catalogue NINA installs, so it works offline.
+
+It is checked as you type: the window shows the position it understood, in both notations, or what is wrong. **Framing**, **Mount** and
+**Planetarium** import the position from NINA's Framing tab, the connected mount (which doesn't move) or the object selected in the planetarium
+software set in NINA's options. **Open in Framing** goes to the Framing tab with the target, added or not. **Remove** puts a target's values back
+in the fields, so it can be changed and added again. The window belongs to this page: it closes when you go to Framing or any other tab, and what
+you typed is still there when you open it again.
+
+The **bin** before one of these targets in the list deletes it, after asking. Target Scheduler's targets have no bin.
+
+**Open in Framing**, in the card beside the chart, goes to NINA's Framing tab with the selected target, Target Scheduler's or your own: the last
+one pinned. A Target Scheduler target keeps its rotation.
+
+These targets are drawn in blue: the name, the curve (until pinned) and the window, instead of green. They have no filters, so their window is
+when they are above their own minimum altitude (30° unless you change it) and the custom horizon, in full darkness; moon avoidance doesn't apply.
+A new one is pinned at once. They are kept in `%LocalAppData%\NINA\TargetStatus\MyTargets.json`, for every session and profile; Target Scheduler's
+database isn't touched. The code is in [MyTargets](TargetStatus/MyTargets).
+
+**The imaging window** of Target Scheduler's targets is when all of these hold, each read from TS's database (read-only):
 
 - altitude between the project's minimum and maximum altitude;
 - above the profile's custom horizon plus the project's horizon offset, if the project uses the custom horizon (the minimum altitude still applies when it is higher);
@@ -354,7 +376,7 @@ dotnet run --project tools -c Release -- --theme 1   # 0 Red, 1 Night, 2 Dark, 3
 
 `dotnet run --project tools -c Release -- --night-plan` (optionally with `--theme n`) opens the Night Plan instead,
 on sample nights: one with gaps, one fully booked and one with the API off. `--tab 1` opens the Target Altitudes tab on sample
-targets, `--pin 2,5` pins those targets, `--targets 40` makes a long list, `--at 22:30` shows the pointer line at that time, `--drag -90` drags the last pinned target's peak by that many minutes, `--calendar` opens the moon calendar (and `--png` then saves that), and `--png file.png` saves a picture of the page and exits.
+targets, `--pin 2,5` pins those targets, `--targets 40` makes a long list, `--at 22:30` shows the pointer line at that time, `--drag -90` drags the last pinned target's peak by that many minutes, `--my-targets "M 31"` opens the My targets window with that typed, `--calendar` opens the moon calendar (and `--png` then saves that), and `--png file.png` saves a picture of the page and exits.
 
 `dotnet run --project tools -c Release -- --session` opens the **Session Timeline simulator** (also from the main preview
 window: Preview controls → *Open the Session Timeline simulator…*). It is the plugin's real panel fed by a simulated night,

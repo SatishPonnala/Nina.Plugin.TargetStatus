@@ -31,6 +31,13 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             OxyColor.Parse("#2EC4C4"), OxyColor.Parse("#FF6B6B"), OxyColor.Parse("#A78BFA"),
         };
 
+        /// <summary>The user's own targets: their windows, and their curves until pinned.</summary>
+        public static OxyColor MineColor(ChartColors colors) => NightPlanChart.IsLight(colors) ? OxyColor.Parse("#0B7FA8") : OxyColor.Parse("#38C6F4");
+
+        /// <summary>A target's windows: green for Target Scheduler's, the other colour for the user's own.</summary>
+        private static OxyColor WindowColor(AltitudeRow row, ChartColors colors) => row.IsMine ? MineColor(colors) : NightPlanChart.AllowedColor(colors);
+        private static OxyColor LineColor(AltitudeRow row, ChartColors colors) => row.IsPinned ? PinColor(row.Pin) : row.IsMine ? MineColor(colors) : colors.Text;
+
         public static OxyColor PinColor(int slot) => PinColors[Math.Abs(slot) % PinColors.Length];
 
         /// <param name="hovered">The target under the pointer, drawn in full with its window filled; null for none.</param>
@@ -42,9 +49,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
             // Every target that isn't pinned or hovered: a faint hairline, for context only.
             foreach (var row in rows.Where(r => !r.IsPinned && r != hovered)) {
-                model.Series.Add(Curve(row, OxyColor.FromAColor(42, colors.Text), 0.8));
+                model.Series.Add(Curve(row, OxyColor.FromAColor((byte)(row.IsMine ? 120 : 42), LineColor(row, colors)), 0.8));
                 // A small dot to drag its peak by, unless it peaks outside the night.
-                if (row.Night.Highest is { Altitude: > 3 } top && top.Time > sky.From && top.Time < sky.To) { PeakDot(model, row, top.Time, top.Altitude, 2, OxyColor.FromAColor(110, colors.Text)); }
+                if (row.Night.Highest is { Altitude: > 3 } top && top.Time > sky.From && top.Time < sky.To) { PeakDot(model, row, top.Time, top.Altitude, 2, OxyColor.FromAColor((byte)(row.IsMine ? 200 : 110), LineColor(row, colors))); }
             }
 
             if (showMoon && sky.Moon is { Track.Count: > 1 } moon) {
@@ -57,13 +64,12 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
             // Pinned targets in their own colours, the hovered one last so it is on top. Each: a thin curve, a thick stroke over its
             // windows and green below them.
-            var green = NightPlanChart.AllowedColor(colors);
             var shown = rows.Where(r => r.IsPinned && r != hovered).Append(hovered).Where(r => r != null).ToList();
             foreach (var row in shown) {
                 bool lit = row == hovered;
-                var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
+                var color = LineColor(row, colors);
                 model.Series.Add(Curve(row, OxyColor.FromAColor((byte)(lit ? 230 : 150), color), lit ? 1.6 : 1.2));
-                Windows(model, row, color, green, lit ? 60 : 26, t => Tip(row, t));
+                Windows(model, row, color, WindowColor(row, colors), lit ? 60 : 26, t => Tip(row, t));
             }
 
             Labels(model, sky, shown, colors, width, height);
@@ -80,14 +86,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             model.Axes.Add(AltitudeAxis(colors));
             AltitudeLines(model, colors);
             var row = preview.Shown;
-            var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
+            var color = LineColor(row, colors);
             string Tip(DateTime t) => $"{row.Name}\n{preview.Evening:ddd d MMM yyyy}\n{t:HH:mm}  Altitude {row.Night.At(t)?.Altitude:0}°";
             var curve = new TipLine(Tip) {
                 Title = row.Name, LineStyle = row.IsActive ? LineStyle.Solid : LineStyle.Dash, StrokeThickness = 1.6, Color = color,
             };
             curve.Points.AddRange(row.Night.Moments.Select(m => m.Altitude > 0 ? new DataPoint(X(m.Time), m.Altitude) : DataPoint.Undefined));
             model.Series.Add(curve);
-            Windows(model, row, color, NightPlanChart.AllowedColor(colors), preview.MoonPending ? 34 : 60, Tip);
+            Windows(model, row, color, WindowColor(row, colors), preview.MoonPending ? 34 : 60, Tip);
 
             var peak = preview.Peak;
             if (peak.Altitude > 0 && peak.Time >= sky.From && peak.Time <= sky.To) {
@@ -177,7 +183,6 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 Key = "row", Position = AxisPosition.Left, Minimum = -0.5, Maximum = n - 0.5, StartPosition = 1, EndPosition = 0, IsAxisVisible = false,
                 IsZoomEnabled = false, IsPanEnabled = false,
             });
-            var green = NightPlanChart.AllowedColor(colors);
             for (int i = 0; i < lines.Count; i++) {
                 if (lines[i] == null) { continue; }
                 if (lines[i] is FilterRow filter) {
@@ -192,6 +197,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                     continue;
                 }
                 var row = (AltitudeRow)lines[i];
+                var green = WindowColor(row, colors);
                 if (row.IsPinned) { Box(model, sky.From, sky.To, i, 0.5, OxyColor.FromAColor(40, PinColor(row.Pin))); }
                 if (row == hovered) { Box(model, sky.From, sky.To, i, 0.5, OxyColor.FromAColor(22, colors.Text)); }
                 if (i > 0) {
@@ -269,7 +275,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                     var box = new OxyRect(left, Math.Clamp(y + dy - h, 0, plotHeight - h), w, h);
                     if (!placed.Any(p => Overlap(p, box))) { spot = box; break; }
                 }
-                var color = row.IsPinned ? PinColor(row.Pin) : colors.Text;
+                var color = LineColor(row, colors);
                 PeakDot(model, row, top.Time, top.Altitude, 3.5, color);
                 if (spot is not { } chosen) { continue; }
                 placed.Add(chosen);

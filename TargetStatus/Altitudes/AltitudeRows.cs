@@ -43,6 +43,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public SkyTarget Target => Night.Target;
         public string Name => Target.Name;
         public bool IsActive => Target.IsActive;
+        public bool IsMine => Target.IsMine;
 
         /// <summary>"Project · project inactive".</summary>
         public string Subtitle => Target.IsActive ? Target.Project : $"{Target.Project} · {Target.Inactive}";

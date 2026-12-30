@@ -38,7 +38,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 new NightPlanPreviewWindow(int.TryParse(Value("--tab"), out int tab) ? tab : 0, Value("--pin"), Value("--png"),
                     int.TryParse(Value("--targets"), out int count) ? count : 0,
                     TimeSpan.TryParse(Value("--at"), System.Globalization.CultureInfo.InvariantCulture, out var time) ? time : null,
-                    int.TryParse(Value("--drag"), out int drag) ? drag : null, Array.IndexOf(e.Args, "--calendar") >= 0).Show();
+                    int.TryParse(Value("--drag"), out int drag) ? drag : null, Array.IndexOf(e.Args, "--calendar") >= 0, Value("--my-targets")).Show();
             } else {
                 new MainWindow().Show();
             }

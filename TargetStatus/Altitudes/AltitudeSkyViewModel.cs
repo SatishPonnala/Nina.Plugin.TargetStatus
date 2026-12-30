@@ -3,6 +3,7 @@ using NINA.Astrometry;
 using NINA.Core.Utility;
 using NINA.Profile.Interfaces;
 using Nina.Plugin.TargetStatus.Data;
+using Nina.Plugin.TargetStatus.MyTargets;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using System;
 using System.Collections.Generic;
@@ -14,7 +15,10 @@ using TwilightCalculator = Nina.Plugin.TargetStatus.NightPlanning.TwilightCalcul
 namespace Nina.Plugin.TargetStatus.Altitudes {
 
     /// <summary>What the tab charts: the active profile's site and custom horizon, and its targets in Target Scheduler.</summary>
-    public sealed record AltitudeSource(string ProfileName, ObserverSite Site, Func<double, double?> Horizon, IReadOnlyList<SkyTarget> Targets);
+    public sealed record AltitudeSource(string ProfileName, ObserverSite Site, Func<double, double?> Horizon, IReadOnlyList<SkyTarget> Targets) {
+        /// <summary>Something that couldn't be read, while the rest can still be shown.</summary>
+        public string Warning { get; init; }
+    }
 
     /// <summary>
     /// The plugin page's Target Altitudes tab: every Target Scheduler target's altitude on a chosen night, active or not,
@@ -54,17 +58,28 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             NextCommand = new RelayCommand(() => Evening = Evening.AddDays(1));
             RefreshCommand = new AsyncRelayCommand(ComputeAsync);
             ClearPinsCommand = new RelayCommand(ClearPins);
+            OpenInFramingCommand = new AsyncRelayCommand(() => OpenInFramingAsync(Spotlight));
             ReverseCommand = new RelayCommand(() => Descending = !Descending);
             Calendar = new MoonCalendarViewModel(() => sky?.Site, moonCalculator, moonPosition, sunAltitude, date => Evening = date, this.now);
         }
 
-        public static AltitudeSkyViewModel ForNina(IProfileService profileService) {
+        public static AltitudeSkyViewModel ForNina(IProfileService profileService, ITargetExchange exchange) {
+            var store = new MyTargetStore();
             AltitudeSource Load() {
                 var profile = profileService.ActiveProfile ?? throw new InvalidOperationException("No NINA profile is active.");
                 var site = ProfileSite.Of(profile) ?? throw new InvalidOperationException("The active profile has no location.");
                 var horizon = profile.AstrometrySettings?.Horizon;
-                var targets = new TsDatabase().LoadSkyTargets(profile.Id.ToString()).Select(ToSkyTarget).ToList();
-                return new AltitudeSource(profile.Name, site, horizon == null ? null : az => horizon.GetAltitude(az), targets);
+                var mine = store.Load().Select(ToSkyTarget).ToList();
+                var targets = new List<SkyTarget>();
+                string warning = null;
+                try {
+                    targets.AddRange(new TsDatabase().LoadSkyTargets(profile.Id.ToString()).Select(ToSkyTarget));
+                } catch (TsDatabaseException ex) when (mine.Count > 0) {
+                    Logger.Warning($"{Prefix} only your own targets are shown: {ex.Message}");
+                    warning = $"Only your own targets are shown. {ex.Message}";
+                }
+                targets.AddRange(mine);
+                return new AltitudeSource(profile.Name, site, horizon == null ? null : az => horizon.GetAltitude(az), targets) { Warning = warning };
             }
 
             var vm = new AltitudeSkyViewModel(Load, new TwilightCalculator(), new MoonCalculator(), TargetAltitude.NinaMoon,
@@ -73,7 +88,48 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             EventHandler changed = (_, _) => System.Windows.Application.Current?.Dispatcher.InvokeAsync(vm.OnProfileChanged);
             profileService.ProfileChanged += changed;
             vm.unhook = () => profileService.ProfileChanged -= changed;
+            var catalogue = new ObjectCatalogue();
+            vm.Use(new MyTargetsViewModel(store, catalogue.Find, exchange));
             return vm;
+        }
+
+        /// <summary>The user's own targets, for their window; null where they aren't available.</summary>
+        public MyTargetsViewModel MyTargets { get; private set; }
+
+        internal void Use(MyTargetsViewModel myTargets) {
+            MyTargets = myTargets;
+            myTargets.Changed += (name, added) => {
+                // A new target is pinned, so it is seen at once.
+                pins.RemoveAll(p => p.Name == name && p.Project == MyProject);
+                if (added) { AddPin(name, MyProject); }
+                ApplyPins();
+                if (activated) { _ = ComputeAsync(); }
+            };
+        }
+
+        /// <summary>Goes to NINA's Framing tab with a target, at its rotation in Target Scheduler.</summary>
+        internal async Task OpenInFramingAsync(AltitudeRow row) {
+            if (row == null || MyTargets == null) { return; }
+            var t = row.Target;
+            var j2000 = new Coordinates(Angle.ByHours(t.CatalogRaHours), Angle.ByDegree(t.CatalogDecDegrees), (Epoch)t.EpochCode).Transform(Epoch.J2000);
+            if (await MyTargets.FrameAsync(t.Name, j2000.RA, j2000.Dec, t.Rotation) is { } problem) { Error = problem; }
+        }
+
+        /// <summary>Deletes one of the user's own targets; Target Scheduler's are never touched.</summary>
+        internal void Delete(AltitudeRow row) {
+            if (row is not { IsMine: true } || MyTargets == null) { return; }
+            if (MyTargets.Delete(row.Name) is { } problem) { Error = problem; }
+        }
+
+        /// <summary>Where Target Scheduler's targets have their project.</summary>
+        internal const string MyProject = "My target";
+
+        /// <summary>One of the user's own, precessed to today by NINA. It has no exposure templates, so it needs full darkness.</summary>
+        internal static SkyTarget ToSkyTarget(MyTarget t) {
+            var jnow = new Coordinates(Angle.ByHours(t.RaHours), Angle.ByDegree(t.DecDegrees), Epoch.J2000).Transform(Epoch.JNOW);
+            return new SkyTarget(t.Name, MyProject, jnow.RA, jnow.Dec) {
+                IsMine = true, MinAltitude = t.MinAltitude, UseCustomHorizon = true, CatalogRaHours = t.RaHours, CatalogDecDegrees = t.DecDegrees,
+            };
         }
 
         /// <summary>TS's row, precessed to today by NINA, with why TS won't image it if it is switched off.</summary>
@@ -83,7 +139,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 Inactive = InactiveReason(r.TargetActive, r.ProjectState), MinAltitude = r.MinAltitude, MaxAltitude = r.MaxAltitude,
                 UseCustomHorizon = r.UseCustomHorizon, HorizonOffset = r.HorizonOffset, MeridianWindowMinutes = r.MeridianWindowMinutes,
                 MinimumMinutes = r.MinimumMinutes, Twilight = (TwilightLevel)Math.Clamp(r.TwilightLevel ?? 0, 0, 3),
-                CatalogRaHours = r.RaHours, CatalogDecDegrees = r.DecDegrees, EpochCode = r.EpochCode, Filters = ToFilterPlans(r.Filters),
+                CatalogRaHours = r.RaHours, CatalogDecDegrees = r.DecDegrees, EpochCode = r.EpochCode, Rotation = r.Rotation, Filters = ToFilterPlans(r.Filters),
             };
         }
 
@@ -183,6 +239,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public RelayCommand NextCommand { get; }
         public AsyncRelayCommand RefreshCommand { get; }
         public RelayCommand ClearPinsCommand { get; }
+        /// <summary>Goes to Framing with the target in the spotlight.</summary>
+        public AsyncRelayCommand OpenInFramingCommand { get; }
 
         #endregion
 
@@ -215,8 +273,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 if (sky == null) { return null; }
                 int inactive = sky.Targets.Count(t => !t.Target.IsActive);
                 int windows = rows.Count(r => r.Night.HasWindow);
+                int mine = rows.Count(r => r.IsMine);
                 string hidden = !showInactive && inactive > 0 ? $" · {inactive} inactive hidden" : inactive > 0 ? $" · {inactive} inactive" : "";
-                return $"{rows.Count} target{(rows.Count == 1 ? "" : "s")} · {windows} with an imaging window{hidden}";
+                return $"{rows.Count} target{(rows.Count == 1 ? "" : "s")} · {windows} with an imaging window{hidden}{(mine > 0 ? $" · {mine} your own" : "")}";
             }
         }
 
@@ -250,11 +309,15 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             if (i >= 0) {
                 pins.RemoveAt(i);
             } else {
-                if (pins.Count >= MaxPins) { pins.RemoveAt(0); }
-                int slot = Enumerable.Range(0, MaxPins).First(s => pins.All(p => p.Slot != s));
-                pins.Add((row.Target.Name, row.Target.Project, slot));
+                AddPin(row.Target.Name, row.Target.Project);
             }
             ApplyPins();
+        }
+
+        private void AddPin(string name, string project) {
+            if (pins.Count >= MaxPins) { pins.RemoveAt(0); }
+            int slot = Enumerable.Range(0, MaxPins).First(s => pins.All(p => p.Slot != s));
+            pins.Add((name, project, slot));
         }
 
         public void ClearPins() {
@@ -428,7 +491,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             "if the project uses it, inside the meridian window if one is set, dark enough and clear of the moon for at least one of its exposure " +
             "templates, and for at least the project's minimum time. + opens a target's filters, each with its own window. Humidity and completed " +
             "exposure plans aren't drawn, so TS may still pass a target over. " +
-            "Dashed: targets TS won't image (disabled, or in a project that isn't active).";
+            "Dashed: targets TS won't image (disabled, or in a project that isn't active). " +
+            "Blue: your own targets, which TS doesn't know; their window is above their minimum altitude and the custom horizon, in full darkness, without moon avoidance.";
 
         #endregion
 
@@ -469,7 +533,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 var first = await Task.Run(() => Run(moonLater ? new WithoutMoon(rules) : rules));
                 if (mine != generation) { return; }
                 profileName = source.ProfileName;
-                Error = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : null;
+                Error = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : source.Warning;
                 horizon = source.Horizon;
                 Sky = first;
                 Arrange();

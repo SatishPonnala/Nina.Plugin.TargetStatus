@@ -1,4 +1,5 @@
 using Nina.Plugin.TargetStatus.Altitudes;
+using Nina.Plugin.TargetStatus.MyTargets;
 using Nina.Plugin.TargetStatus.NightPlanning;
 using Nina.Plugin.TargetStatus.Sequence;
 using System;
@@ -16,6 +17,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
     /// <c>--tab n</c> opens a tab (0 Night Plan, 1 Target Altitudes, 2 Session Timeline), <c>--pin 2,5</c> pins those targets
     /// on the Target Altitudes tab, <c>--targets 40</c> fills that tab with that many, <c>--at 22:30</c> shows its pointer line there,
     /// <c>--drag -90</c> holds the last pinned target's peak dragged by that many minutes,
+    /// <c>--my-targets "M 31"</c> opens the My targets window with that typed (the picture is then of that window),
     /// <c>--calendar</c> opens the moon calendar there (the picture is then of the calendar),
     /// and <c>--png file</c> saves a picture of the page and exits.
     /// </summary>
@@ -26,12 +28,12 @@ namespace Nina.Plugin.TargetStatus.Preview {
         public NightPlanViewModel ViewModel { get; }
         public AltitudeSkyViewModel Altitudes { get; }
 
-        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null, int? drag = null, bool calendar = false) : this() {
+        public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null, int? drag = null, bool calendar = false, string myTargets = null) : this() {
             targetCount = targets;
             Loaded += async (_, _) => {
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
                 if (Find<TabControl>(this) is { } tabs && tab > 0 && tab < tabs.Items.Count) { tabs.SelectedIndex = tab; }
-                if (pins != null || png != null || calendar) {
+                if (pins != null || png != null || calendar || myTargets != null) {
                     await Task.Delay(1500); // the altitudes are worked out in the background
                     foreach (var pin in (pins ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)) {
                         if (int.TryParse(pin, out int n) && n > 0 && n <= Altitudes.Rows.Count) { Altitudes.Toggle(Altitudes.Rows[n - 1]); }
@@ -44,9 +46,11 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 if (drag is { } minutes && Altitudes.BeginPeakDrag(Altitudes.Pinned.LastOrDefault())) { Altitudes.MovePeak(TimeSpan.FromMinutes(minutes)); }
                 var sky = calendar ? Find<AltitudeSkyView>(this) : null;
                 sky?.OpenCalendar(sky.MoonButton);
+                var mine = myTargets == null ? null : MyTargetsWindow.Open(Altitudes.MyTargets, Find<AltitudeSkyView>(this));
+                if (mine != null) { Altitudes.MyTargets.Input = myTargets; await Task.Delay(1500); }
                 if (png != null) {
                     await Task.Delay(500);
-                    var element = sky != null ? (FrameworkElement)sky.CalendarPopup.Child : (FrameworkElement)((ScrollViewer)Content).Content;
+                    var element = mine != null ? (FrameworkElement)mine.Content : sky != null ? (FrameworkElement)sky.CalendarPopup.Child : (FrameworkElement)((ScrollViewer)Content).Content;
                     var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)element.ActualWidth + 24, (int)element.ActualHeight + 24, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                     var visual = new System.Windows.Media.DrawingVisual();
                     using (var dc = visual.RenderOpen()) {
@@ -78,10 +82,18 @@ namespace Nina.Plugin.TargetStatus.Preview {
             ViewModel = new NightPlanViewModel(new SampleSource(), new TwilightCalculator(Sky), Profiles, moonCalculator: new MoonCalculator(MoonAltitude, MoonPhase),
                 targetAltitude: new TargetAltitude(Positions, (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                     (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15)));
-            Altitudes = new AltitudeSkyViewModel(() => new AltitudeSource("Gaps", new ObserverSite(31.5, -99.4, 600), az => az is > 60 and < 130 ? 22 : 8, Targets()),
+            // The sample's own targets, afresh each time. The catalogue is the real one, if NINA is installed.
+            var folder = System.IO.Directory.CreateTempSubdirectory("target-status-preview-").FullName;
+            var store = new MyTargetStore(System.IO.Path.Combine(folder, "MyTargets.json"));
+            Closed += (_, _) => { try { System.IO.Directory.Delete(folder, true); } catch (System.IO.IOException) { } };
+            store.Add(new MyTarget("Sh2-155 Cave Nebula", 22.957333, 62.557));
+            store.Add(new MyTarget("NGC 1333 Embryo Nebula", 3.4877, 31.35));
+            SkyTarget Mine(MyTarget t) => new(t.Name, AltitudeSkyViewModel.MyProject, t.RaHours, t.DecDegrees) { IsMine = true, MinAltitude = t.MinAltitude, UseCustomHorizon = true };
+            Altitudes = new AltitudeSkyViewModel(() => new AltitudeSource("Gaps", new ObserverSite(31.5, -99.4, 600), az => az is > 60 and < 130 ? 22 : 8, Targets().Concat(store.Load().Select(Mine)).ToList()),
                 new TwilightCalculator(Sky), new MoonCalculator(MoonAltitude, MoonPhase), (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15),
                 (t, _) => SunAltitude(t), siderealTime: (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                 filterRules: _ => new PreviewRules());
+            Altitudes.Use(new MyTargetsViewModel(store, new ObjectCatalogue().Find, new SampleExchange()));
             var page = new ContentControl { Content = new Page(ViewModel, Altitudes), ContentTemplate = (DataTemplate)Application.Current.FindResource("Target Status_Options") };
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), Content = page };
         }
@@ -104,6 +116,13 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 double separation = Math.Acos(Math.Clamp(cos, -1, 1)) * 180 / Math.PI;
                 return new MoonVerdict(separation < plan.MoonSeparation, plan.MoonSeparation);
             }
+        }
+
+        private sealed class SampleExchange : ITargetExchange {
+            public ImportedTarget FromFraming() => new("Framed", 5.5881, -5.3911);
+            public ImportedTarget FromMount() => ImportedTarget.None("The mount isn't connected.");
+            public Task<ImportedTarget> FromPlanetariumAsync() => Task.FromResult(new ImportedTarget("NGC 7380", 22.7833, 58.13));
+            public Task<string> OpenInFramingAsync(string name, double raHours, double decDegrees, double rotation = 0) => Task.FromResult("The preview has no Framing tab.");
         }
 
         private static FilterPlan[] Plans(params (string Filter, TwilightLevel Twilight, double Moon)[] plans) => plans.Select(p => new FilterPlan(p.Filter, p.Filter) {

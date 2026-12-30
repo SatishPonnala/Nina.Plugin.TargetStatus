@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Nina.Plugin.TargetStatus.Tests {
 
+    [Collection("Windows")] // makes WPF controls
     public class NightPlanViewModelTests {
         private static readonly DateTime Noon = new(2026, 12, 13, 12, 0, 0);
 
@@ -247,14 +248,14 @@ namespace Nina.Plugin.TargetStatus.Tests {
         [Theory]
         [InlineData(-1, "before the start date")]
         [InlineData(31, "at most 31 nights")]
-        public async Task Range_Invalid_IsExplained(int days, string message) {
+        public Task Range_Invalid_IsExplained(int days, string message) => OneThread.Run(async () => {
             var (vm, source) = Create();
             vm.StartTimeText = "17:00";
             vm.EndDate = Noon.Date.AddDays(days);
             await vm.RunAsync();
             Assert.Contains(message, vm.Error);
             Assert.Equal(0, source.Calls);
-        }
+        });
 
         [Fact]
         public void StartDate_MovesTheEnd_OnlyForOneNightOrWhenItPassesIt() {
