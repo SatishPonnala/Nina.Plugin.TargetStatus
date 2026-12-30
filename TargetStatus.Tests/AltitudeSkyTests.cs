@@ -402,7 +402,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.Null(strip.GetLastPlotException());
             var bars = strip.Annotations.OfType<RectangleAnnotation>().Where(r => r.MaximumY < 10).ToList();
             Assert.NotEmpty(bars);
-            Assert.All(bars, r => Assert.True(r.MaximumY <= 0.5));   // only A's row, the first
+            Assert.All(bars, r => Assert.InRange(r.MaximumY, 0.5, 1.5));   // only A's row, the first under the category
             Assert.Contains("peaks 23:0", Assert.Single(model.Annotations.OfType<TextAnnotation>()).Text);
             await vm.ComputeAsync();                 // such as a profile change: waits for the drag to end
             Assert.Equal(before, loads);
@@ -561,7 +561,7 @@ namespace Nina.Plugin.TargetStatus.Tests {
                 filterRules: _ => rules);
             await vm.ComputeAsync();
             Assert.True(vm.Sky.HasMoonAvoidance);   // the second pass ran
-            Assert.Equal(2, vm.Lines.Count);
+            Assert.Equal(3, vm.Lines.Count);        // their category, and the two
             var garlic = vm.Rows.Single(r => r.Name == "Garlic Head");
             var plain = vm.Rows.Single(r => r.Name == "Plain");
             Assert.True(garlic.HasFilters);
@@ -570,10 +570,10 @@ namespace Nina.Plugin.TargetStatus.Tests {
             vm.Toggle(garlic);                      // pinning doesn't open its filters
             Assert.True(garlic.IsPinned);
             Assert.False(garlic.IsExpanded);
-            Assert.Equal(2, vm.Lines.Count);
+            Assert.Equal(3, vm.Lines.Count);
             vm.ToggleExpanded(garlic);
             Assert.True(garlic.IsExpanded);
-            Assert.Equal(4, vm.Lines.Count);
+            Assert.Equal(5, vm.Lines.Count);
             var subs = vm.Lines.OfType<FilterRow>().ToList();
             Assert.Equal(new[] { "L", "Ha" }, subs.Select(f => f.Label));
             Assert.All(subs, f => Assert.Same(garlic, f.Parent));
@@ -583,17 +583,17 @@ namespace Nina.Plugin.TargetStatus.Tests {
             Assert.Contains("L ", garlic.FiltersDetail);
 
             vm.ToggleExpanded(garlic);
-            Assert.Equal(2, vm.Lines.Count);
+            Assert.Equal(3, vm.Lines.Count);
             vm.ToggleExpanded(plain);               // nothing to open
-            Assert.Equal(2, vm.Lines.Count);
+            Assert.Equal(3, vm.Lines.Count);
             vm.ToggleExpanded(garlic);
             vm.Sort = vm.SortChoices.Single(c => c.Sort == AltitudeSort.Name);
-            Assert.Equal(4, vm.Lines.Count);        // stays open through another order
+            Assert.Equal(5, vm.Lines.Count);        // stays open through another order
             garlic = vm.Rows.Single(r => r.Name == "Garlic Head");   // a new order makes new rows
             vm.Toggle(garlic);                      // unpinning doesn't close them
             Assert.False(garlic.IsPinned);
             Assert.True(garlic.IsExpanded);
-            Assert.Equal(4, vm.Lines.Count);
+            Assert.Equal(5, vm.Lines.Count);
         }
 
         [Fact]

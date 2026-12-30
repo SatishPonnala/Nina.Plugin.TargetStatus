@@ -17,7 +17,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
     /// <c>--tab n</c> opens a tab (0 Night Plan, 1 Target Altitudes, 2 Session Timeline), <c>--pin 2,5</c> pins those targets
     /// on the Target Altitudes tab, <c>--targets 40</c> fills that tab with that many, <c>--at 22:30</c> shows its pointer line there,
     /// <c>--drag -90</c> holds the last pinned target's peak dragged by that many minutes,
-    /// <c>--my-targets "M 31"</c> opens the My targets window with that typed (the picture is then of that window),
+    /// <c>--my-targets "M 31"</c> opens the My targets window with that typed, or imports that file and shows the summary (the picture is then of that window),
     /// <c>--calendar</c> opens the moon calendar there (the picture is then of the calendar),
     /// and <c>--png file</c> saves a picture of the page and exits.
     /// </summary>
@@ -30,6 +30,7 @@ namespace Nina.Plugin.TargetStatus.Preview {
 
         public NightPlanPreviewWindow(int tab = 0, string pins = null, string png = null, int targets = 0, TimeSpan? at = null, int? drag = null, bool calendar = false, string myTargets = null) : this() {
             targetCount = targets;
+            if (targets <= 0) { AddCategories(); }
             Loaded += async (_, _) => {
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
                 if (Find<TabControl>(this) is { } tabs && tab > 0 && tab < tabs.Items.Count) { tabs.SelectedIndex = tab; }
@@ -46,8 +47,10 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 if (drag is { } minutes && Altitudes.BeginPeakDrag(Altitudes.Pinned.LastOrDefault())) { Altitudes.MovePeak(TimeSpan.FromMinutes(minutes)); }
                 var sky = calendar ? Find<AltitudeSkyView>(this) : null;
                 sky?.OpenCalendar(sky.MoonButton);
-                var mine = myTargets == null ? null : MyTargetsWindow.Open(Altitudes.MyTargets, Find<AltitudeSkyView>(this));
-                if (mine != null) { Altitudes.MyTargets.Input = myTargets; await Task.Delay(1500); }
+                bool import = System.IO.File.Exists(myTargets);
+                if (import) { exchange.File = myTargets; await Altitudes.ImportCommand.ExecuteAsync(null); }
+                Window mine = import ? exchange.Summary : myTargets == null ? null : MyTargetsWindow.Open(Altitudes.MyTargets, Find<AltitudeSkyView>(this));
+                if (mine != null && !import) { Altitudes.MyTargets.Input = myTargets; await Task.Delay(1500); }
                 if (png != null) {
                     await Task.Delay(500);
                     var element = mine != null ? (FrameworkElement)mine.Content : sky != null ? (FrameworkElement)sky.CalendarPopup.Child : (FrameworkElement)((ScrollViewer)Content).Content;
@@ -93,9 +96,26 @@ namespace Nina.Plugin.TargetStatus.Preview {
                 new TwilightCalculator(Sky), new MoonCalculator(MoonAltitude, MoonPhase), (t, _) => new SkyPosition((17.5 + MoonAge(t) * 24 / 27.32) % 24, -15),
                 (t, _) => SunAltitude(t), siderealTime: (t, longitude) => (5.5 + t.TimeOfDay.TotalHours + (t.Date - DateTime.Today).TotalDays * 24 * 0.0027379) % 24,
                 filterRules: _ => new PreviewRules());
-            Altitudes.Use(new MyTargetsViewModel(store, new ObjectCatalogue().Find, new SampleExchange()));
+            Altitudes.Use(new MyTargetsViewModel(store, new ObjectCatalogue().Find, exchange));
             var page = new ContentControl { Content = new Page(ViewModel, Altitudes), ContentTemplate = (DataTemplate)Application.Current.FindResource("Target Status_Options") };
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), Content = page };
+        }
+
+        private void AddCategories() {
+            // Two levels of categories, with something unticked and a closed one.
+            var categories = Altitudes.Categories;
+            string winter = categories.Add(TargetCategories.SchedulerId), nebulae = categories.Add(winter), later = categories.Add(TargetCategories.SchedulerId), ideas = categories.Add(null);
+            categories.Rename(ideas, "Ideas");
+            categories.Rename(winter, "Winter 2026");
+            categories.Rename(nebulae, "Narrowband");
+            categories.Rename(later, "Spring galaxies");
+            SkyTarget Named(string name) => Targets().First(t => t.Name == name);
+            categories.Move(new[] { Named("IC 434 Horsehead"), Named("M 42 Orion Nebula") }, winter);
+            categories.Move(new[] { Named("NGC 2244 Rosette") }, nebulae);
+            categories.Move(new[] { new SkyTarget("NGC 1333 Embryo Nebula", AltitudeSkyViewModel.MyProject, 0, 0) { IsMine = true } }, ideas);
+            categories.Move(new[] { Named("M 51 Whirlpool"), Named("M 81 Bode's Galaxy") }, later);
+            categories.Tick(new[] { Named("M 42 Orion Nebula") }, false);
+            categories.Open(new[] { later }, false);
         }
 
         /// <summary>Roughly the real ones; the sky is a December night's.</summary>
@@ -118,10 +138,17 @@ namespace Nina.Plugin.TargetStatus.Preview {
             }
         }
 
+        private readonly SampleExchange exchange = new();
         private sealed class SampleExchange : ITargetExchange {
             public ImportedTarget FromFraming() => new("Framed", 5.5881, -5.3911);
             public ImportedTarget FromMount() => ImportedTarget.None("The mount isn't connected.");
             public Task<ImportedTarget> FromPlanetariumAsync() => Task.FromResult(new ImportedTarget("NGC 7380", 22.7833, 58.13));
+            public string File;
+            public ImportSummaryWindow Summary;
+            public IReadOnlyList<string> PickFiles(bool lists = false) => File == null ? Array.Empty<string>() : new[] { File };
+            public void Show(ImportSummary summary) { Summary = new ImportSummaryWindow(summary); Summary.Show(); }
+            public string PickListToSave() => null;
+            public void Tell(string message) { }
             public Task<string> OpenInFramingAsync(string name, double raHours, double decDegrees, double rotation = 0) => Task.FromResult("The preview has no Framing tab.");
         }
 

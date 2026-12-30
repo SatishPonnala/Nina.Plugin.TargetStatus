@@ -137,6 +137,53 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="TreeIcon" TargetType="Button">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Edge" CornerRadius="3" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource BorderBrush}" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Edge" Property="Opacity" Value="0.35" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TreeMenu" TargetType="ContextMenu">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource BackgroundBrush}" Padding="2">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420"><ItemsPresenter /></ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TreeMenuItem" TargetType="MenuItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Back" Background="Transparent" Padding="10,4,18,4">
+                            <TextBlock x:Name="Label" Text="{TemplateBinding Header}" Foreground="{DynamicResource PrimaryBrush}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Label" Property="Opacity" Value="0.55" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- The user's own targets; the view sets it to the charts' colour for the theme. -->
         <SolidColorBrush x:Key="MineBrush" Color="#38C6F4" />
         <Style x:Key="Dimmed" TargetType="TextBlock">
@@ -149,6 +196,9 @@
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsMine}" Value="True">
                     <Setter Property="Foreground" Value="{DynamicResource MineBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsTicked}" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -232,7 +282,7 @@
              they don't fit NINA's page, so the chart and the strip are in view together. The middle column is shared, so the times line up. -->
         <Grid x:Name="Body" Visibility="{Binding HasSky, Converter={StaticResource BoolToVis}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="250" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" MinWidth="130" /><ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="280" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" MinWidth="130" /><ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
@@ -263,7 +313,7 @@
                         <TextBlock Text="{Binding Spotlight.RulesText}" FontSize="11" TextWrapping="Wrap" Opacity="0.85" />
                     </StackPanel>
                     <TextBlock x:Name="Hint" TextWrapping="Wrap" Opacity="0.7" FontSize="11.5"
-                               Text="Every target is a faint line. Click a target in the list, the strip or the chart to pin it: it is drawn in its own colour with its imaging window shaded green. Pin up to six to compare; click again to unpin. Hovering shows a target without pinning it. Drag the dot at a curve's peak, or a target's row in the strip, left or right to find the date it peaks at that time. The + beside a target opens its filters (− closes them), each with its own window after darkness and moon avoidance.">
+                               Text="Every target is a faint line. Click a target in the list, the strip or the chart to pin it: it is drawn in its own colour with its imaging window shaded green. Pin up to six to compare; click again to unpin. Hovering shows a target without pinning it. Drag the dot at a curve's peak, or a target's row in the strip, left or right to find the date it peaks at that time. The + beside a target opens its filters (− closes them), each with its own window after darkness and moon avoidance. Untick a target or a category to take it off the charts; drag a target onto another category to move it there.">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -295,20 +345,151 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
+            <!-- Beside the pointer while a target is dragged: where it would go, or why it can't. -->
+            <Popup x:Name="DragTip" Placement="Relative" PlacementTarget="{Binding RelativeSource={RelativeSource AncestorType=UserControl}}" AllowsTransparency="True" IsHitTestVisible="False" Focusable="False">
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3" Background="{DynamicResource SecondaryBackgroundBrush}">
+                    <TextBlock x:Name="DragText" Margin="8,4" Foreground="{DynamicResource PrimaryBrush}" />
+                </Border>
+            </Popup>
+
             <!-- Column captions. -->
-            <TextBlock Grid.Row="1" Style="{StaticResource Caption}" Text="#   Target" Margin="4,10,0,2" />
+            <TextBlock Grid.Row="1" Style="{StaticResource Caption}" Text="Targets" Margin="4,0,0,2" VerticalAlignment="Bottom" />
+            <!-- What the tree's categories need, just above it. -->
+            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,8,2">
+                <Button Style="{StaticResource TreeIcon}" Command="{Binding AddCategoryCommand}" ToolTip="New category: in the selected one, or at the top when none is selected">
+                    <Path Data="M0.5,2.5 V11.5 H8 M0.5,2.5 H5 L6.5,4.5 H13.5 V7 M11,7.5 V13.5 M8,10.5 H14" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+                <Button Style="{StaticResource TreeIcon}" Command="{Binding RenameCategoryCommand}" ToolTip="Edit the selected category's name (click a category to select it)">
+                    <Path Data="M1,13 L1.8,9.8 L10,1.6 L12.4,4 L4.2,12.2 Z M8.4,3.2 L10.8,5.6" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+                <Button Style="{StaticResource TreeIcon}" Click="MovePinned_Click" IsEnabled="{Binding HasPins}" ToolTip="Move the pinned targets to a category. To move just one, drag it onto a category, or right-click it.">
+                    <Path Data="M0.5,2.5 V11.5 H8 M0.5,2.5 H5 L6.5,4.5 H13.5 V7 M8,10.5 H13.5 M11.3,8 L13.8,10.5 L11.3,13" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+                <Button Style="{StaticResource TreeIcon}" Click="DeleteCategory_Click" IsEnabled="{Binding CanDeleteCategory}" ToolTip="Delete the selected category. Its targets are kept. The two built-in categories can't be deleted.">
+                    <Path Data="M1.5,3.5 H12.5 M5,3.5 V1.5 H9 V3.5 M3,3.5 L3.6,13 H10.4 L11,3.5 M5.6,6 V10.8 M8.4,6 V10.8" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+                <Button Style="{StaticResource TreeIcon}" Command="{Binding ImportCommand}" ToolTip="Import targets from a Stellarium observing list (.sol) into My targets. Those you already have, there or in Target Scheduler, are skipped.">
+                    <Path Data="M4.5,5.5 H1.5 V13 H12.5 V5.5 H9.5 M7,1 V9.5 M4.2,6.7 L7,9.5 L9.8,6.7" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+                <Button Style="{StaticResource TreeIcon}" Command="{Binding ExportCommand}" ToolTip="Export the ticked targets to an observing list for Stellarium (.sol)">
+                    <Path Data="M4.5,5.5 H1.5 V13 H12.5 V5.5 H9.5 M7,9.5 V1 M4.2,3.8 L7,1 L9.8,3.8" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.2" StrokeLineJoin="Round" />
+                </Button>
+            </StackPanel>
             <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Caption}" Text="Window · length" Margin="8,10,0,2" />
 
             <ScrollViewer x:Name="NamesScroller" Grid.Row="2" Style="{StaticResource RowScroller}" Margin="0,0,8,0">
             <ListBox x:Name="Names" Style="{StaticResource RowColumn}" MouseLeave="Rows_MouseLeave">
                 <ListBox.Resources>
+                    <DataTemplate DataType="{x:Type alt:CategoryRow}">
+                        <Grid Margin="{Binding Indent}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="14" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Border Tag="expand" Background="Transparent" ToolTip="Open or close this category">
+                                <Path Data="M0,0 L4,4 L0,8" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsOpen}" Value="True"><Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="90" /></Setter.Value></Setter></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                            </Border>
+                            <!-- Ticked: on the charts. -->
+                            <Border Grid.Column="1" Tag="tick" Width="13" Height="13" CornerRadius="2" BorderThickness="1" Background="Transparent" BorderBrush="{DynamicResource PrimaryBrush}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="Show or hide everything in this category">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Opacity" Value="0.75" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1" /></Trigger>
+                                            <DataTrigger Binding="{Binding HasTargets}" Value="False"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Path Data="M2,5.5 L4.5,8 L9,2.5" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.6">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers><DataTrigger Binding="{Binding IsTicked}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <Rectangle Width="7" Height="1.8" Fill="{DynamicResource PrimaryBrush}">
+                                        <Rectangle.Style>
+                                            <Style TargetType="Rectangle">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers><DataTrigger Binding="{Binding IsTicked}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </Rectangle.Style>
+                                    </Rectangle>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" CornerRadius="2" BorderThickness="1" Padding="2,0" MaxWidth="180" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" /></DataTrigger>
+                                            <DataTrigger Binding="{Binding IsDropTarget}" Value="True"><Setter Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="TextDecorations" Value="Underline" /></DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsEditing}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}" Width="160" Height="18" Padding="0" MaxLength="60" Foreground="{DynamicResource PrimaryBrush}"
+                                             CaretBrush="{DynamicResource PrimaryBrush}" Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}"
+                                             Loaded="Rename_Shown" IsVisibleChanged="Rename_VisibleChanged" LostKeyboardFocus="Rename_LostFocus" PreviewKeyDown="Rename_KeyDown">
+                                        <TextBox.Template>
+                                            <ControlTemplate TargetType="TextBox">
+                                                <Border BorderThickness="1" BorderBrush="{DynamicResource PrimaryBrush}" Background="{DynamicResource BackgroundBrush}">
+                                                    <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center" />
+                                                </Border>
+                                            </ControlTemplate>
+                                        </TextBox.Template>
+                                    </TextBox>
+                                </Grid>
+                            </Border>
+                            <TextBlock Grid.Column="3" Text="{Binding CountText}" FontSize="11" Opacity="0.6" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+                        </Grid>
+                    </DataTemplate>
                     <DataTemplate DataType="{x:Type alt:AltitudeRow}">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="12" /><ColumnDefinition Width="18" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Ellipse Width="9" Height="9" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        <Grid Margin="{Binding Indent}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="16" /><ColumnDefinition Width="12" /><ColumnDefinition Width="18" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <!-- Ticked: on the charts. -->
+                            <Border Tag="tick" Width="13" Height="13" CornerRadius="2" BorderThickness="1" Background="Transparent" BorderBrush="{DynamicResource PrimaryBrush}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="Show this target on the charts">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Opacity" Value="0.75" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1" /></Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Path Data="M2,5.5 L4.5,8 L9,2.5" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.6">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers><DataTrigger Binding="{Binding IsTicked}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Grid>
+                            </Border>
+                            <Ellipse Grid.Column="1" Width="9" Height="9" HorizontalAlignment="Left" VerticalAlignment="Center"
                                      Fill="{Binding Pin, Converter={x:Static alt:AltitudeSkyView.PinBrush}}" />
                             <!-- + opens the target's filters, − closes them; tagged so a click on it doesn't pin. -->
-                            <Border Grid.Column="1" Tag="expand" Width="13" Height="13" CornerRadius="2" BorderThickness="1" Background="Transparent"
+                            <Border Grid.Column="2" Tag="expand" Width="13" Height="13" CornerRadius="2" BorderThickness="1" Background="Transparent"
                                     BorderBrush="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Border.Style>
                                     <Style TargetType="Border">
@@ -335,7 +516,7 @@
                                 </Grid>
                             </Border>
                             <!-- The user's own targets have no filters; a bin takes the place of the +. -->
-                            <Border Grid.Column="1" Tag="delete" Width="16" Height="16" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            <Border Grid.Column="2" Tag="delete" Width="16" Height="16" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center"
                                     ToolTip="Delete this target from My targets">
                                 <Border.Style>
                                     <Style TargetType="Border">
@@ -349,12 +530,12 @@
                                 <Path Width="11" Height="12" Stretch="Uniform" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="1.1"
                                       Data="M0,2.5 H10 M3.5,2.5 V0.5 H6.5 V2.5 M1.2,2.5 L1.8,11.5 H8.2 L8.8,2.5 M3.8,4.8 V9.3 M6.2,4.8 V9.3" />
                             </Border>
-                            <TextBlock Grid.Column="2" Text="{Binding Number}" Style="{StaticResource Dimmed}" Opacity="0.6" HorizontalAlignment="Right" Margin="0,0,6,0" />
-                            <TextBlock Grid.Column="3" Text="{Binding Name}" Style="{StaticResource Dimmed}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding Number}" Style="{StaticResource Dimmed}" Opacity="0.6" HorizontalAlignment="Right" Margin="0,0,6,0" />
+                            <TextBlock Grid.Column="4" Text="{Binding Name}" Style="{StaticResource Dimmed}" TextTrimming="CharacterEllipsis" />
                         </Grid>
                     </DataTemplate>
                     <DataTemplate DataType="{x:Type alt:FilterRow}">
-                        <StackPanel Orientation="Horizontal" Margin="50,0,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="{Binding Indent}">
                             <Border Width="12" Height="5" Margin="0,0,6,0" VerticalAlignment="Center" CornerRadius="1"
                                     Background="{Binding Plan.FilterName, Converter={x:Static alt:AltitudeSkyView.FilterBrush}}" />
                             <TextBlock Text="{Binding Label}" Style="{StaticResource Dimmed}" FontSize="11" Opacity="0.85" TextTrimming="CharacterEllipsis" />
@@ -373,6 +554,7 @@
             <ScrollViewer x:Name="WindowsScroller" Grid.Row="2" Grid.Column="2" Style="{StaticResource RowScroller}" Margin="8,0,0,0">
             <ListBox x:Name="Windows" Style="{StaticResource RowColumn}" MouseLeave="Rows_MouseLeave">
                 <ListBox.Resources>
+                    <DataTemplate DataType="{x:Type alt:CategoryRow}"><Grid /></DataTemplate>
                     <DataTemplate DataType="{x:Type alt:AltitudeRow}">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="78" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>

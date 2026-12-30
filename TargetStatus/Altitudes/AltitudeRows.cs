@@ -35,6 +35,14 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         public int Number { get; }
 
+        /// <summary>Where it is in the target tree.</summary>
+        public CategoryRow Category { get; init; }
+        public System.Windows.Thickness Indent => new(((Category?.Depth ?? -1) + 1) * CategoryRow.Step + 10, 0, 0, 0);
+
+        private bool isTicked = true;
+        /// <summary>Drawn on the charts; an unticked target is only listed.</summary>
+        public bool IsTicked { get => isTicked; set { if (isTicked == value) { return; } isTicked = value; RaisePropertyChanged(); } }
+
         private int pin = -1;
         /// <summary>Its colour slot while pinned to the chart; -1 when it isn't.</summary>
         public int Pin { get => pin; set { if (pin == value) { return; } pin = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(IsPinned)); } }
@@ -127,6 +135,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public FilterNight Night { get; }
         public FilterPlan Plan => Night.Plan;
         public string Label => Plan.Label ?? Plan.FilterName;
+        public System.Windows.Thickness Indent => new(Parent.Indent.Left + 66, 0, 0, 0);
+        public bool IsTicked => Parent.IsTicked;
         public bool IsActive => Parent.IsActive;
 
         public string WindowText {

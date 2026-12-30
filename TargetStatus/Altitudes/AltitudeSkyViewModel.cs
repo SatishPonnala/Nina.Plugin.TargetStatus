@@ -59,7 +59,11 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             RefreshCommand = new AsyncRelayCommand(ComputeAsync);
             ClearPinsCommand = new RelayCommand(ClearPins);
             OpenInFramingCommand = new AsyncRelayCommand(() => OpenInFramingAsync(Spotlight));
+            ImportCommand = new AsyncRelayCommand(() => MyTargets?.ImportAllAsync() ?? Task.CompletedTask);
+            ExportCommand = new AsyncRelayCommand(ExportAsync);
             ReverseCommand = new RelayCommand(() => Descending = !Descending);
+            AddCategoryCommand = new RelayCommand(() => AddCategory(selected?.Id));
+            RenameCategoryCommand = new RelayCommand(() => BeginRename(selected), () => selected != null);
             Calendar = new MoonCalendarViewModel(() => sky?.Site, moonCalculator, moonPosition, sunAltitude, date => Evening = date, this.now);
         }
 
@@ -84,7 +88,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
             var vm = new AltitudeSkyViewModel(Load, new TwilightCalculator(), new MoonCalculator(), TargetAltitude.NinaMoon,
                 (t, s) => AstroUtil.GetSunAltitude(t, new ObserverInfo { Latitude = s.Latitude, Longitude = s.Longitude, Elevation = s.Elevation }),
-                filterRules: site => TsFilterRules.TryCreate(site));
+                filterRules: site => TsFilterRules.TryCreate(site)) { Categories = TargetCategories.ForNina() };
             EventHandler changed = (_, _) => System.Windows.Application.Current?.Dispatcher.InvokeAsync(vm.OnProfileChanged);
             profileService.ProfileChanged += changed;
             vm.unhook = () => profileService.ProfileChanged -= changed;
@@ -98,10 +102,16 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         internal void Use(MyTargetsViewModel myTargets) {
             MyTargets = myTargets;
+            myTargets.Scheduled = () => sky == null ? Array.Empty<ImportedTarget>() : sky.Targets.Where(t => !t.Target.IsMine).Select(t => ToImported(t.Target)).ToList();
             myTargets.Changed += (name, added) => {
+                if (name == null) { if (activated) { _ = ComputeAsync(); } return; } // several: pinning them all would crowd the chart
                 // A new target is pinned, so it is seen at once.
                 pins.RemoveAll(p => p.Name == name && p.Project == MyProject);
-                if (added) { AddPin(name, MyProject); }
+                if (added) {
+                    AddPin(name, MyProject);
+                    var target = new SkyTarget(name, MyProject, 0, 0) { IsMine = true };
+                    if (!Categories.IsTicked(target)) { ChangeCategories(() => Categories.Tick(new[] { target }, true)); }
+                }
                 ApplyPins();
                 if (activated) { _ = ComputeAsync(); }
             };
@@ -111,8 +121,23 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         internal async Task OpenInFramingAsync(AltitudeRow row) {
             if (row == null || MyTargets == null) { return; }
             var t = row.Target;
-            var j2000 = new Coordinates(Angle.ByHours(t.CatalogRaHours), Angle.ByDegree(t.CatalogDecDegrees), (Epoch)t.EpochCode).Transform(Epoch.J2000);
+            var j2000 = J2000(t);
             if (await MyTargets.FrameAsync(t.Name, j2000.RA, j2000.Dec, t.Rotation) is { } problem) { Error = problem; }
+        }
+
+        private static Coordinates J2000(SkyTarget t) =>
+            new Coordinates(Angle.ByHours(t.CatalogRaHours), Angle.ByDegree(t.CatalogDecDegrees), (Epoch)t.EpochCode).Transform(Epoch.J2000);
+
+        private static ImportedTarget ToImported(SkyTarget t) {
+            var position = J2000(t);
+            return new ImportedTarget(t.Name, position.RA, position.Dec) { Rotation = t.Rotation };
+        }
+
+        /// <summary>Saves the ticked targets, Target Scheduler's and the user's own, in the order of the tree.</summary>
+        private async Task ExportAsync() {
+            if (MyTargets == null) { return; }
+            var ticked = rows.Where(r => r.IsTicked).Select(r => ToImported(r.Target)).ToList();
+            Error = ticked.Count == 0 ? "Tick the targets to export first." : await MyTargets.ExportAsync(ticked) ?? sourceWarning;
         }
 
         /// <summary>Deletes one of the user's own targets; Target Scheduler's are never touched.</summary>
@@ -128,7 +153,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         internal static SkyTarget ToSkyTarget(MyTarget t) {
             var jnow = new Coordinates(Angle.ByHours(t.RaHours), Angle.ByDegree(t.DecDegrees), Epoch.J2000).Transform(Epoch.JNOW);
             return new SkyTarget(t.Name, MyProject, jnow.RA, jnow.Dec) {
-                IsMine = true, MinAltitude = t.MinAltitude, UseCustomHorizon = true, CatalogRaHours = t.RaHours, CatalogDecDegrees = t.DecDegrees,
+                IsMine = true, MinAltitude = t.MinAltitude, UseCustomHorizon = true, CatalogRaHours = t.RaHours, CatalogDecDegrees = t.DecDegrees, Rotation = t.Rotation,
             };
         }
 
@@ -241,6 +266,10 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         public RelayCommand ClearPinsCommand { get; }
         /// <summary>Goes to Framing with the target in the spotlight.</summary>
         public AsyncRelayCommand OpenInFramingCommand { get; }
+        /// <summary>Adds the targets of Stellarium observing lists, or of files NINA saved, to the user's own.</summary>
+        public AsyncRelayCommand ImportCommand { get; }
+        /// <summary>Exports the ticked targets to an observing list for Stellarium.</summary>
+        public AsyncRelayCommand ExportCommand { get; }
 
         #endregion
 
@@ -273,9 +302,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 if (sky == null) { return null; }
                 int inactive = sky.Targets.Count(t => !t.Target.IsActive);
                 int windows = rows.Count(r => r.Night.HasWindow);
-                int mine = rows.Count(r => r.IsMine);
+                int mine = rows.Count(r => r.IsMine), unticked = rows.Count(r => !r.IsTicked);
                 string hidden = !showInactive && inactive > 0 ? $" · {inactive} inactive hidden" : inactive > 0 ? $" · {inactive} inactive" : "";
-                return $"{rows.Count} target{(rows.Count == 1 ? "" : "s")} · {windows} with an imaging window{hidden}{(mine > 0 ? $" · {mine} your own" : "")}";
+                return $"{rows.Count} target{(rows.Count == 1 ? "" : "s")} · {windows} with an imaging window{hidden}{(unticked > 0 ? $" · {unticked} unticked" : "")}{(mine > 0 ? $" · {mine} your own" : "")}";
             }
         }
 
@@ -302,9 +331,10 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             RaisePropertyChanged(nameof(HasSpotlight));
         }
 
-        /// <summary>Pins a target to the chart, or unpins it if it is pinned already.</summary>
+        /// <summary>Pins a target to the chart, or unpins it if it is pinned already. Pinning ticks it, as it couldn't be seen otherwise.</summary>
         public void Toggle(AltitudeRow row) {
             if (row == null) { return; }
+            if (!row.IsTicked) { Tick(new[] { row }, true); }
             int i = pins.FindIndex(p => Is(row.Target, p));
             if (i >= 0) {
                 pins.RemoveAt(i);
@@ -331,7 +361,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private readonly HashSet<(string, string)> expanded = new();
 
         private IReadOnlyList<object> lines = Array.Empty<object>();
-        /// <summary>The list and the strip, row by row: each target, then its filters while it is expanded.</summary>
+        /// <summary>The tree and the strip, row by row: each category, then while it is open the categories in it and its targets, each with its filters while it is expanded.</summary>
         public IReadOnlyList<object> Lines { get => lines; private set { lines = value; RaisePropertyChanged(); } }
 
         /// <summary>Shows or hides a target's filters.</summary>
@@ -343,14 +373,138 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         }
 
         private void ApplyExpanded() {
+            foreach (var r in rows) { r.IsExpanded = r.HasFilters && expanded.Contains((r.Target.Name, r.Target.Project)); }
             var list = new List<object>();
-            foreach (var r in rows) {
-                r.IsExpanded = r.HasFilters && expanded.Contains((r.Target.Name, r.Target.Project));
-                list.Add(r);
-                if (r.IsExpanded) { list.AddRange(r.Filters); }
+            void Add(CategoryRow category) {
+                list.Add(category);
+                if (!category.IsOpen) { return; }
+                category.Categories.ForEach(Add);
+                foreach (var r in category.Targets) {
+                    list.Add(r);
+                    if (r.IsExpanded) { list.AddRange(r.Filters); }
+                }
             }
+            tree.ForEach(Add);
             Lines = list;
         }
+
+        #region Categories
+
+        /// <summary>The user's categories; in memory only, unless replaced.</summary>
+        internal TargetCategories Categories { get; set; } = new(null);
+
+        private List<CategoryRow> tree = new();
+        /// <summary>Every category, down the tree, also those in closed ones.</summary>
+        public IReadOnlyList<CategoryRow> AllCategories => tree.SelectMany(c => c.WithSubcategories()).ToList();
+
+        /// <summary>Adds a category in the selected one, or at the top, and starts typing its name.</summary>
+        public RelayCommand AddCategoryCommand { get; }
+        public RelayCommand RenameCategoryCommand { get; }
+
+        private CategoryRow selected;
+        /// <summary>The category the icons above the tree work on; null for none.</summary>
+        public CategoryRow SelectedCategory {
+            get => selected;
+            set {
+                if (selected == value) { return; }
+                if (selected != null) { selected.IsSelected = false; }
+                selected = value;
+                if (selected != null) { selected.IsSelected = true; }
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(CanDeleteCategory));
+                RenameCategoryCommand.NotifyCanExecuteChanged();
+            }
+        }
+        public bool CanDeleteCategory => selected != null && !TargetCategories.IsBuiltIn(selected.Id);
+
+        /// <summary>Changes the categories; the chart's error line says so if they can't be saved.</summary>
+        private bool ChangeCategories(Action change) {
+            try { change(); return true; } catch (Exception ex) {
+                Logger.Error($"{Prefix} the categories couldn't be saved: {ex}");
+                Error = $"The categories couldn't be saved: {ex.Message}";
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Adds a category, with targets moved into it if any are given, and starts typing its name. For Target Scheduler's targets it is
+        /// made in their category; of a mixture only the user's own are moved.
+        /// </summary>
+        public void AddCategory(string parent, IEnumerable<AltitudeRow> targets = null) {
+            var moved = targets?.Select(r => r.Target).ToList();
+            if (moved?.Count > 0 && moved.All(t => !t.IsMine)) { parent = TargetCategories.SchedulerId; }
+            string id = null;
+            if (sky == null || !ChangeCategories(() => {
+                id = Categories.Add(parent);
+                if (moved != null) { Categories.Move(moved, id); }
+            })) { return; }
+            Arrange();
+            var row = AllCategories.First(c => c.Id == id);
+            Reveal(row.Parent);
+            SelectedCategory = row;
+            BeginRename(row);
+        }
+
+        public void BeginRename(CategoryRow row) {
+            if (row == null) { return; }
+            foreach (var c in AllCategories) { c.IsEditing = c == row; }
+        }
+
+        /// <param name="save">False leaves the name as it was, as does an empty one.</param>
+        public void EndRename(CategoryRow row, bool save) {
+            if (row is not { IsEditing: true }) { return; }
+            string name = row.EditText?.Trim();
+            row.IsEditing = false;
+            if (save && !string.IsNullOrEmpty(name) && name != row.Name && ChangeCategories(() => Categories.Rename(row.Id, name))) { Arrange(); }
+        }
+
+        /// <summary>Deletes a category of the user's; its targets are kept.</summary>
+        public void DeleteCategory(CategoryRow row) {
+            if (row == null || TargetCategories.IsBuiltIn(row.Id)) { return; }
+            if (ChangeCategories(() => Categories.Delete(row.Id))) { Arrange(); }
+        }
+
+        public void MoveTo(IEnumerable<AltitudeRow> targets, string category) {
+            var moved = targets.Select(r => r.Target).ToList();
+            if (ChangeCategories(() => Categories.Move(moved, category))) { Arrange(); }
+        }
+
+        /// <summary>Why a target can't go to a category; null when it can.</summary>
+        public string WhyNot(AltitudeRow target, CategoryRow category) =>
+            Categories.Allows(category.Id, target.Target) ? null
+            : target.IsMine ? "Only Target Scheduler's own targets can be here" : "It belongs to a Target Scheduler project, so it stays in that category";
+
+        public void ToggleOpen(CategoryRow row) {
+            if (!ChangeCategories(() => Categories.Open(new[] { row.Id }, !row.IsOpen))) { return; }
+            row.IsOpen = !row.IsOpen;
+            ApplyExpanded();
+        }
+
+        /// <summary>Opens a category and those around it.</summary>
+        public void Reveal(CategoryRow row) {
+            var closed = new List<CategoryRow>();
+            for (; row != null; row = row.Parent) { if (!row.IsOpen) { closed.Add(row); } }
+            if (closed.Count == 0 || !ChangeCategories(() => Categories.Open(closed.Select(c => c.Id), true))) { return; }
+            closed.ForEach(c => c.IsOpen = true);
+            ApplyExpanded();
+        }
+
+        /// <summary>Ticks every target in a category, or unticks them if all are ticked.</summary>
+        public void ToggleTicked(CategoryRow row) => Tick(row.AllTargets.ToList(), row.IsTicked != true);
+        public void ToggleTicked(AltitudeRow row) => Tick(new[] { row }, !row.IsTicked);
+
+        /// <summary>Shows targets on the charts, or takes them off, with their pins. The rows stay the same ones.</summary>
+        private void Tick(IReadOnlyList<AltitudeRow> targets, bool ticked) {
+            if (targets.Count == 0 || !ChangeCategories(() => Categories.Tick(targets.Select(r => r.Target), ticked))) { return; }
+            foreach (var r in targets) { r.IsTicked = ticked; }
+            foreach (var c in AllCategories) { c.RaiseTicked(); }
+            if (!ticked) { pins.RemoveAll(p => targets.Any(r => Is(r.Target, p))); }
+            ApplyPins();
+            RaisePropertyChanged(nameof(Rows));
+            RaisePropertyChanged(nameof(Summary));
+        }
+
+        #endregion
 
         private void ApplyPins() {
             foreach (var r in rows) { r.Pin = pins.FirstOrDefault(p => Is(r.Target, p)) is { Name: not null } p ? p.Slot : -1; }
@@ -482,6 +636,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private bool isBusy;
         public bool IsBusy { get => isBusy; private set { isBusy = value; RaisePropertyChanged(); } }
 
+        private string sourceWarning; // about the targets on the chart; stays when another message goes
         private string error;
         public string Error { get => error; private set { error = value; RaisePropertyChanged(); RaisePropertyChanged(nameof(HasError)); } }
         public bool HasError => !string.IsNullOrEmpty(error);
@@ -533,7 +688,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 var first = await Task.Run(() => Run(moonLater ? new WithoutMoon(rules) : rules));
                 if (mine != generation) { return; }
                 profileName = source.ProfileName;
-                Error = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : source.Warning;
+                Error = sourceWarning = first.Targets.Count == 0 ? "Target Scheduler has no targets with coordinates for the active profile." : source.Warning;
                 horizon = source.Horizon;
                 Sky = first;
                 Arrange();
@@ -558,7 +713,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             if (sky == null) { return; }
             hovered = null;
             Preview = null;
-            Rows = AltitudeRow.Build(sky.Targets, Sort.Sort, showInactive, descending);
+            tree = CategoryRow.Build(Categories, AltitudeRow.Build(sky.Targets, Sort.Sort, showInactive, descending));
+            SelectedCategory = selected == null ? null : AllCategories.FirstOrDefault(c => c.Id == selected.Id);
+            Rows = tree.SelectMany(c => c.AllTargets).ToList();
             RaisePropertyChanged(nameof(Hovered));
             ApplyExpanded();
             ApplyPins();

@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -96,6 +97,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             Strip.PreviewMouseLeftButtonDown += Strip_Click;
             Chart.PreviewMouseWheel += OnWheel;
             StripAxis.Controller = strip;
+            Names.PreviewMouseMove += Names_Move;
+            Names.PreviewMouseLeftButtonUp += (_, e) => { if (held != null) { e.Handled = true; ReleaseRow(keep: true); } };
+            Names.LostMouseCapture += (_, _) => ReleaseRow(keep: false);
             // The rows scroll together, in their own area.
             RowBar.ValueChanged += (_, e) => { foreach (var s in RowScrollers) { s.ScrollToVerticalOffset(e.NewValue); } };
             StripScroller.ScrollChanged += (_, _) => UpdateRowBar();
@@ -107,6 +111,9 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             foreach (var list in new[] { Names, Windows }) {
                 list.PreviewMouseLeftButtonDown += Row_Click;
                 list.MouseMove += Row_MouseMove;
+                // The list would select the row on its own.
+                list.PreviewMouseRightButtonDown += (_, e) => e.Handled = e.OriginalSource is not TextBoxBase;
+                list.PreviewMouseRightButtonUp += Row_RightClick;
             }
 
             DataContextChanged += (_, e) => Attach(IsLoaded ? e.NewValue as AltitudeSkyViewModel : null);
@@ -121,6 +128,7 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         private void Attach(AltitudeSkyViewModel next) {
             if (ReferenceEquals(vm, next)) { return; }
             Release(click: false);
+            ReleaseRow(keep: false);
             if (vm != null) { vm.PropertyChanged -= OnViewModelChanged; }
             vm = next;
             if (vm == null) { return; }
@@ -343,6 +351,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
 
         /// <summary>Scrolls the rows as little as needed to show a target's.</summary>
         private void ShowRow(AltitudeRow row) {
+            if (row.Category is { } category) { vm.Reveal(category); }
+            UpdateLayout(); // the scroll bar's range follows the rows
             int i = vm.Lines.ToList().IndexOf(row);
             if (i < 0) { return; }
             double top = i * AltitudeSkyChart.RowHeight, bottom = top + AltitudeSkyChart.RowHeight;
@@ -451,14 +461,144 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
         /// <remarks>The + opens or closes the target's filters instead, and the bin deletes one of the user's own.</remarks>
         private void Row_Click(object sender, MouseButtonEventArgs e) {
             var element = ItemOf(sender, e);
-            if (vm == null || element == null || TargetOf(element.DataContext) is not { } row) { return; }
-            e.Handled = true;
-            for (var d = e.OriginalSource as DependencyObject; d != null && d != element; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)) {
-                if (d is FrameworkElement { Tag: "expand" }) { vm.ToggleExpanded(row); return; }
-                if (d is FrameworkElement { Tag: "delete" }) { Dispatcher.InvokeAsync(() => ConfirmDelete(row)); return; }
+            if (vm == null || element == null) { return; }
+            var line = element.DataContext; // now: keeping a name being typed makes new rows
+            string part = null;
+            for (var d = e.OriginalSource as DependencyObject; d != null && d != element && part == null; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d)) {
+                if (d is TextBox) { return; } // a name being typed
+                part = (d as FrameworkElement)?.Tag as string;
             }
-            vm.Toggle(row);
+            if (vm.AllCategories.FirstOrDefault(c => c.IsEditing) is { } typed) { vm.EndRename(typed, save: true); } // a click elsewhere, which doesn't take the focus by itself
+            if (line is CategoryRow category) {
+                e.Handled = true;
+                category = vm.AllCategories.FirstOrDefault(c => c.Id == category.Id) ?? category; // new rows after a rename
+                if (part == "expand") { vm.ToggleOpen(category); }
+                else if (part == "tick") { vm.ToggleTicked(category); }
+                else if (e.ClickCount == 2) { vm.SelectedCategory = category; vm.BeginRename(category); }
+                else { vm.SelectedCategory = vm.SelectedCategory == category ? null : category; }
+                return;
+            }
+            if (TargetOf(line) is not { } row) { return; }
+            e.Handled = true;
+            row = vm.Rows.FirstOrDefault(r => r.Target == row.Target) ?? row;
+            switch (part) {
+                case "expand": vm.ToggleExpanded(row); break;
+                case "tick": vm.ToggleTicked(row); break;
+                case "delete": Dispatcher.InvokeAsync(() => ConfirmDelete(row)); break;
+                default:
+                    // On the tree it may be the start of a drag to another category, so a click waits for the release.
+                    if (sender == Names && Names.CaptureMouse()) { held = new HeldRow(row, e.GetPosition(Names)); } else { vm.Toggle(row); }
+                    break;
+            }
         }
+
+        #region Categories
+
+        /// <summary>The mouse button is down on a target in the tree: a click if released in place, a drag to another category once it moves.</summary>
+        private sealed record HeldRow(AltitudeRow Row, Point From) { public bool Dragging { get; set; } public CategoryRow Over { get; set; } }
+        private HeldRow held;
+
+        private void Names_Move(object sender, MouseEventArgs e) {
+            if (held == null) { return; }
+            e.Handled = true;
+            var p = e.GetPosition(Names);
+            if (!held.Dragging && Math.Abs(p.X - held.From.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(p.Y - held.From.Y) < SystemParameters.MinimumVerticalDragDistance) { return; }
+            // Past the first or last row in view, the rows scroll along.
+            double y = e.GetPosition(NamesScroller).Y;
+            if (y < 0 || y > NamesScroller.ActualHeight) { RowBar.Value = Math.Clamp(RowBar.Value + (y < 0 ? -5 : 5), 0, RowBar.Maximum); }
+            int line = (int)Math.Floor(p.Y / AltitudeSkyChart.RowHeight);
+            bool inside = p.X >= 0 && p.X <= Names.ActualWidth && y >= 0 && y <= NamesScroller.ActualHeight && line >= 0 && line < vm.Lines.Count;
+            ShowDropPlace(inside ? vm.Lines[line] : null);
+            var at = e.GetPosition(this);
+            DragTip.HorizontalOffset = at.X + 14;
+            DragTip.VerticalOffset = at.Y + 16;
+        }
+
+        /// <summary>Drags the held target over a line of the tree: a category, or a target or filter in one. Null: over nothing.</summary>
+        internal void ShowDropPlace(object line) {
+            if (held == null) { return; }
+            held.Dragging = true;
+            var category = line as CategoryRow ?? TargetOf(line)?.Category;
+            string whyNot = category == null ? null : vm.WhyNot(held.Row, category);
+            bool elsewhere = category != null && category.Id != vm.Categories.Of(held.Row.Target);
+            if (held.Over != null) { held.Over.IsDropTarget = false; }
+            held.Over = elsewhere && whyNot == null ? category : null;
+            if (held.Over != null) { held.Over.IsDropTarget = true; }
+            Mouse.OverrideCursor = elsewhere && whyNot != null ? Cursors.No : null;
+            DragText.Text = elsewhere ? whyNot ?? $"{held.Row.Name} → {category.Name}" : held.Row.Name;
+            DragTip.IsOpen = true;
+        }
+
+        /// <summary>The end of a press on the tree. Not kept: the mouse was taken away, as by another window.</summary>
+        internal void ReleaseRow(bool keep) {
+            if (held is not { } ended) { return; }
+            held = null; // first: letting go of the mouse comes back here
+            DragTip.IsOpen = false;
+            Mouse.OverrideCursor = null;
+            if (ended.Over != null) { ended.Over.IsDropTarget = false; }
+            Names.ReleaseMouseCapture();
+            if (!keep || vm == null) { return; }
+            if (!ended.Dragging) { vm.Toggle(vm.Rows.FirstOrDefault(r => r.Target == ended.Row.Target)); }
+            else if (ended.Over != null) { vm.MoveTo(new[] { ended.Row }, ended.Over.Id); }
+        }
+
+        private void Row_RightClick(object sender, MouseButtonEventArgs e) {
+            if (vm == null || e.OriginalSource is TextBoxBase || TargetOf(ItemOf(sender, e)?.DataContext) is not { } row) { return; }
+            e.Handled = true;
+            MoveMenu(new[] { row }, null);
+        }
+
+        private void MovePinned_Click(object sender, RoutedEventArgs e) => MoveMenu(vm.Pinned, (UIElement)sender);
+
+        /// <summary>The categories to move targets to, under a button or at the pointer.</summary>
+        internal ContextMenu MoveMenu(IReadOnlyList<AltitudeRow> targets, UIElement under) {
+            if (targets.Count == 0) { return null; }
+            var menu = new ContextMenu {
+                Style = (Style)FindResource("TreeMenu"), ItemContainerStyle = (Style)FindResource("TreeMenuItem"),
+                PlacementTarget = under ?? this, Placement = under == null ? PlacementMode.MousePoint : PlacementMode.Bottom,
+            };
+            menu.Items.Add(new MenuItem { Header = $"Move {(targets.Count == 1 ? targets[0].Name : $"{targets.Count} pinned targets")} to", IsEnabled = false });
+            foreach (var c in vm.Categories.In(null).SelectMany(c => WithDepth(c, 0))) {
+                bool here = targets.All(t => vm.Categories.Of(t.Target) == c.Category.Id), allowed = targets.Any(t => vm.Categories.Allows(c.Category.Id, t.Target));
+                var item = new MenuItem { Header = $"{new string(' ', 4 * c.Depth)}{c.Category.Name}{(here ? "  ✓" : "")}", IsEnabled = !here && allowed };
+                item.Click += (_, _) => vm.MoveTo(targets, c.Category.Id);
+                menu.Items.Add(item);
+            }
+            var add = new MenuItem { Header = "New category…" };
+            add.Click += (_, _) => vm.AddCategory(null, targets);
+            menu.Items.Add(add);
+            menu.IsOpen = true;
+            return menu;
+        }
+
+        private IEnumerable<(TargetCategory Category, int Depth)> WithDepth(TargetCategory c, int depth) =>
+            vm.Categories.In(c.Id).SelectMany(s => WithDepth(s, depth + 1)).Prepend((c, depth));
+
+        private void DeleteCategory_Click(object sender, RoutedEventArgs e) {
+            if (vm?.SelectedCategory is not { } row) { return; }
+            var answer = NINA.Core.MyMessageBox.MyMessageBox.Show($"Delete the category {row.Name}? What is in it is kept, and moves {(row.Parent == null ? "out of it" : $"to {row.Parent.Name}")}.",
+                                                                 "Categories", MessageBoxButton.YesNo, MessageBoxResult.No);
+            if (answer == MessageBoxResult.Yes) { vm.DeleteCategory(row); }
+        }
+
+        // The name's box takes the focus when it appears, with the name selected. Enter or a click elsewhere keeps the name, Esc the old one.
+        private void Rename_Shown(object sender, RoutedEventArgs e) => FocusName((TextBox)sender);
+        private void Rename_VisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => FocusName((TextBox)sender);
+        private void FocusName(TextBox box) => Dispatcher.InvokeAsync(() => {
+            if (box.IsVisible && !box.IsKeyboardFocused) { box.Focus(); box.SelectAll(); }
+        }, System.Windows.Threading.DispatcherPriority.Input);
+
+        private void Rename_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => EndRename(sender, save: true);
+        private void Rename_KeyDown(object sender, KeyEventArgs e) {
+            if (e.Key is not (Key.Enter or Key.Escape)) { return; }
+            e.Handled = true;
+            EndRename(sender, e.Key == Key.Enter);
+        }
+        private void EndRename(object box, bool save) {
+            if (((FrameworkElement)box).DataContext is CategoryRow row) { vm?.EndRename(row, save); }
+        }
+
+        #endregion
 
         /// <summary>Passes a plain wheel turn on to the page, which the charts and lists would otherwise swallow.</summary>
         private void OnWheel(object sender, MouseWheelEventArgs e) {

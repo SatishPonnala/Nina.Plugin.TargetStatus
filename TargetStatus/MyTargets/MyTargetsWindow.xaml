@@ -65,9 +65,11 @@
 
             <WrapPanel Margin="0,0,0,8">
                 <TextBlock Style="{StaticResource Text}" Text="Import from" Margin="0,0,8,0" />
-                <Button Style="{StaticResource PlanButton}" Content="Framing" Command="{Binding FromFramingCommand}" ToolTip="The target on NINA's Framing tab" />
+                <Button Style="{StaticResource PlanButton}" Content="Framing" Command="{Binding FromFramingCommand}" ToolTip="The frame on NINA's Framing tab: its centre, as you dragged it, and its rotation" />
                 <Button Style="{StaticResource PlanButton}" Content="Mount" Command="{Binding FromMountCommand}" ToolTip="Where the mount points now. The mount doesn't move." />
                 <Button Style="{StaticResource PlanButton}" Content="Planetarium" Command="{Binding FromPlanetariumCommand}" ToolTip="The object selected in the planetarium software set in NINA's options" />
+                <Button Style="{StaticResource PlanButton}" Content="File…" Command="{Binding FromFileCommand}"
+                        ToolTip="Targets NINA saved to a file (a sequencer target, a whole sequence or a target set, with their rotation), or a Stellarium observing list (.sol). One goes into the fields; several are added at once, without duplicates." />
             </WrapPanel>
 
             <!-- As tall whatever it says, so nothing below jumps while typing. -->
@@ -76,7 +78,7 @@
                     <TextBlock Style="{StaticResource Text}" Text="{Binding PositionText}" FontWeight="SemiBold">
                         <TextBlock.Visibility><Binding Path="IsValid" Converter="{StaticResource BoolToVis}" /></TextBlock.Visibility>
                     </TextBlock>
-                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" MaxHeight="48">
+                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" MaxHeight="48" ToolTip="{Binding Message}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
@@ -88,20 +90,24 @@
             </Border>
 
             <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="80" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,8,0">
                     <TextBlock Style="{StaticResource Caption}" Text="Name" />
                     <TextBox Style="{StaticResource Field}" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" ToolTip="The target's imaging window is where it is above this altitude, above your custom horizon, and the sky is fully dark">
+                <StackPanel Grid.Column="1" Margin="0,0,8,0" ToolTip="The frame's position angle, 0 to 360. Framing opens the target at it.">
+                    <TextBlock Style="{StaticResource Caption}" Text="Rotation °" />
+                    <TextBox Style="{StaticResource Field}" Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" ToolTip="The target's imaging window is where it is above this altitude, above your custom horizon, and the sky is fully dark">
                     <TextBlock Style="{StaticResource Caption}" Text="Minimum altitude °" />
                     <TextBox Style="{StaticResource Field}" Text="{Binding MinAltitude, UpdateSourceTrigger=PropertyChanged}" />
                 </StackPanel>
             </Grid>
             <WrapPanel Margin="0,0,0,14">
-                <Button Style="{StaticResource PlanButton}" Content="Add target" Command="{Binding AddCommand}" IsDefault="True" />
+                <Button Style="{StaticResource PlanButton}" Content="{Binding AddText}" Command="{Binding AddCommand}" IsDefault="True" />
                 <Button Style="{StaticResource PlanButton}" Content="Open in Framing" Command="{Binding OpenCommand}" ToolTip="Goes to NINA's Framing tab with this position, whether or not it is added" />
-                <TextBlock Style="{StaticResource Text}" Text="{Binding Missing}" Opacity="0.75" Margin="4,0,0,0" />
+                <TextBlock Style="{StaticResource Text}" Text="{Binding Hint}" Opacity="0.75" Margin="4,0,0,0" />
             </WrapPanel>
             <TextBlock Style="{StaticResource Caption}" Text="My targets, kept on this PC for every session and profile" />
         </StackPanel>
@@ -120,7 +126,7 @@
                                             Command="{Binding DataContext.OpenTargetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" ToolTip="Open in NINA's Framing tab" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                         <TextBlock Style="{StaticResource Text}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Style="{StaticResource Caption}" Margin="0" Text="{Binding CoordinatesText}" />
+                                        <TextBlock Style="{StaticResource Caption}" Margin="0" Text="{Binding Details}" />
                                     </StackPanel>
                                 </DockPanel>
                             </DataTemplate>

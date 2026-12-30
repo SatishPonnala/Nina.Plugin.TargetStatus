@@ -46,6 +46,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             var model = Model(sky, colors, Margins);
             model.Axes.Add(AltitudeAxis(colors));
             AltitudeLines(model, colors);
+            rows = rows.Where(r => r.IsTicked).ToList();
+            if (hovered is { IsTicked: false }) { hovered = null; }
 
             // Every target that isn't pinned or hovered: a faint hairline, for context only.
             foreach (var row in rows.Where(r => !r.IsPinned && r != hovered)) {
@@ -173,7 +175,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
             return curve;
         }
 
-        /// <param name="lines">Row by row: a target (<see cref="AltitudeRow"/>), or one of its filters (<see cref="FilterRow"/>) under it; null leaves a row empty.</param>
+        /// <param name="lines">Row by row: a target (<see cref="AltitudeRow"/>), one of its filters (<see cref="FilterRow"/>) under it, or a category
+        /// (<see cref="CategoryRow"/>), which is a plain band; null leaves a row empty, as does an unticked target.</param>
         /// <param name="strength">Below 1 makes the bars paler.</param>
         public static PlotModel BuildStrip(AltitudeSky sky, IReadOnlyList<object> lines, AltitudeRow hovered, ChartColors colors, double strength = 1) {
             var model = Model(sky, colors, new OxyThickness(Margins.Left, 0, Margins.Right, 0));
@@ -184,7 +187,8 @@ namespace Nina.Plugin.TargetStatus.Altitudes {
                 IsZoomEnabled = false, IsPanEnabled = false,
             });
             for (int i = 0; i < lines.Count; i++) {
-                if (lines[i] == null) { continue; }
+                if (lines[i] is null or AltitudeRow { IsTicked: false } or FilterRow { IsTicked: false }) { continue; }
+                if (lines[i] is CategoryRow) { Box(model, sky.From, sky.To, i, 0.5, OxyColor.FromAColor(16, colors.Text)); continue; }
                 if (lines[i] is FilterRow filter) {
                     // A filter: a faint tint groups it under its target; thinner bars in the filter's colour.
                     var parent = filter.Parent;

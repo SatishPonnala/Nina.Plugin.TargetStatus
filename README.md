@@ -278,7 +278,16 @@ would be a tangle, so the tab draws them to stay readable:
   rules behind the window.
 - **Window strip.** Under the chart, one row per target on the same time axis: a thin line while it is above the horizon, a green
   bar per imaging window, a tick at transit. At the right, the first window's start and the last's end, and the total length.
-- **Order.** Enabled targets first, then disabled ones (switched off, or in a project that isn't active), each A to Z, is the default.
+- **Categories.** The list is a tree. Target Scheduler's targets start in **Target scheduler targets** and your own in **My targets**; make others
+  with the icons just above the tree: **new category** (inside the selected category, or at the top when none is selected, so they can be as many levels deep
+  as you like), **edit** the selected one's name, **move** the pinned targets to a category, and **delete** the selected one (what is in it is kept). Click a category to
+  select it, double-click it to rename it, and click its arrow to open or close it. Drag a target onto a category (or onto a target in it) to move it there, or right-click it to choose one or a new one. Target Scheduler's targets belong to its projects, so they stay in **Target scheduler targets**, or in categories made inside it; your own targets go anywhere else.
+  The two built-in categories can be renamed but not deleted. Categories only arrange this list: nothing changes in Target Scheduler.
+- **Ticks.** An unticked target stays in the list, dimmed, but isn't drawn on either chart. A category's box does all that is in it, and shows a dash
+  when only some are ticked. Pinning an unticked target ticks it. Categories, ticks and closed categories are kept in
+  `%LocalAppData%\NINA\TargetStatus\TargetCategories.json`, for every session and profile. Targets are known by their project and name, so one renamed in Target Scheduler
+  goes back to where it started.
+- **Order.** Within each category. Enabled targets first, then disabled ones (switched off, or in a project that isn't active), each A to Z, is the default.
   The others are name, project, window start, window length, transit time and highest altitude. **▲ ▼** beside the box turns the order
   round. Targets without a window (or never up) stay last in the orders that go by one. The numbers follow the order. The first three
   don't depend on the night, so with them the rows stay where they are when the date changes; with the others they sort again.
@@ -302,14 +311,37 @@ would be a tangle, so the tab draws them to stay readable:
 
 It is checked as you type: the window shows the position it understood, in both notations, or what is wrong. **Framing**, **Mount** and
 **Planetarium** import the position from NINA's Framing tab, the connected mount (which doesn't move) or the object selected in the planetarium
-software set in NINA's options. **Open in Framing** goes to the Framing tab with the target, added or not. **Remove** puts a target's values back
+software set in NINA's options. From Framing it is the frame itself: its centre, wherever you dragged it, and its rotation (of a mosaic, the
+whole of it). **Rotation** can also be typed. **Open in Framing** goes to the Framing tab with the target, added or not, at that position and rotation. A name you
+already have updates that target.
+
+**File…** imports targets from files NINA saved, and from Stellarium's observing lists. Framing has no save of its own: send the frame to the sequencer, and save the target or the sequence there.
+It reads advanced sequencer targets, templates and whole sequences (`.json`) and the simple sequencer's targets and target sets (`.xml`, `.ninaTargetSet`), with each target's name,
+position and rotation; targets left at 0h, 0° are skipped. One target goes into the fields, to look over and add. Several, from one file or more, are added
+at once with the minimum altitude in the field, without duplicates, and a summary is shown.
+
+From a Stellarium observing list (`.sol`; also `.ol`, and Stellarium's own `observingList.json`) each object's position is used where the list has it. Stellarium leaves it out unless
+"coordinates" is ticked when the object is added; then the designation is looked up in NINA's catalogue. The summary names any that aren't in it, and planets
+and comets, which have no fixed position. A list has no rotation.
+
+**Import in bulk.** The down-arrow icon above the target tree adds every target of one or more observing lists (or files NINA saved) to My targets, with a minimum altitude of 30°.
+Duplicates are skipped, whether the target is in My targets, in Target Scheduler (the active profile's) or twice in the files: the same name however it is spelt (`SH 2-155`, `Sh2-155`), the same object
+(`SH 2-155` and "Sh2-155 Cave Nebula", less than 1° apart) or the same place (within 3′). Panels of a mosaic aren't duplicates of each other. A window then lists what was added, what was skipped
+and as what you already have it, and what was left out and why.
+
+**Export to Stellarium.** The up-arrow icon above the target tree saves the ticked targets, Target Scheduler's and your own, as an observing list (`.sol`). Inactive targets are
+included unless they are hidden. In Stellarium, open **Observing lists** (Alt+B) and import it. Each target has its exact position, which Stellarium highlights. One at a
+known object goes by its designation (`Sh2-155` for "Sh2-155 Cave Nebula"); any other, such as a mosaic panel, gets "(marker)" after its name, which makes Stellarium put a marker
+at that place. Saving over a list exported before makes Stellarium offer to replace it. Rotation isn't exported, as Stellarium's lists have no place for it.
+
+**Remove** puts a target's values back
 in the fields, so it can be changed and added again. The window belongs to this page: it closes when you go to Framing or any other tab, and what
 you typed is still there when you open it again.
 
 The **bin** before one of these targets in the list deletes it, after asking. Target Scheduler's targets have no bin.
 
 **Open in Framing**, in the card beside the chart, goes to NINA's Framing tab with the selected target, Target Scheduler's or your own: the last
-one pinned. A Target Scheduler target keeps its rotation.
+one pinned, at its rotation.
 
 These targets are drawn in blue: the name, the curve (until pinned) and the window, instead of green. They have no filters, so their window is
 when they are above their own minimum altitude (30° unless you change it) and the custom horizon, in full darkness; moon avoidance doesn't apply.

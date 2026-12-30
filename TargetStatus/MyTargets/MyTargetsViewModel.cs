@@ -3,6 +3,7 @@ using NINA.Core.Utility;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -22,16 +23,17 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
             this.find = find;
             this.exchange = exchange;
             AddCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(Add, () => CanAdd);
-            OpenCommand = new AsyncRelayCommand(() => OpenAsync(name, position.Value.Ra, position.Value.Dec), () => IsValid);
+            OpenCommand = new AsyncRelayCommand(() => OpenAsync(name, position.Value.Ra, position.Value.Dec, RotationValue ?? 0), () => IsValid && RotationValue != null);
             FromFramingCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => Import(Try(exchange.FromFraming), "Framing"));
             FromMountCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => Import(Try(exchange.FromMount), "the mount"));
             FromPlanetariumCommand = new AsyncRelayCommand(async () => Import(await exchange.FromPlanetariumAsync(), "the planetarium"));
-            OpenTargetCommand = new AsyncRelayCommand<MyTarget>(t => t == null ? Task.CompletedTask : OpenAsync(t.Name, t.RaHours, t.DecDegrees));
+            FromFileCommand = new AsyncRelayCommand(() => ImportFilesAsync(exchange.PickFiles()));
+            OpenTargetCommand = new AsyncRelayCommand<MyTarget>(t => t == null ? Task.CompletedTask : OpenAsync(t.Name, t.RaHours, t.DecDegrees, t.Rotation));
             RemoveCommand = new CommunityToolkit.Mvvm.Input.RelayCommand<MyTarget>(Remove);
             Reload();
         }
 
-        /// <summary>After a target was added (its name) or removed (its name).</summary>
+        /// <summary>After a target was added (its name) or removed (its name), or several were added (null).</summary>
         public event Action<string, bool> Changed;
 
         public CommunityToolkit.Mvvm.Input.RelayCommand AddCommand { get; }
@@ -39,6 +41,7 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
         public CommunityToolkit.Mvvm.Input.RelayCommand FromFramingCommand { get; }
         public CommunityToolkit.Mvvm.Input.RelayCommand FromMountCommand { get; }
         public AsyncRelayCommand FromPlanetariumCommand { get; }
+        public AsyncRelayCommand FromFileCommand { get; }
         public AsyncRelayCommand<MyTarget> OpenTargetCommand { get; }
         public CommunityToolkit.Mvvm.Input.RelayCommand<MyTarget> RemoveCommand { get; }
 
@@ -64,11 +67,24 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
             RaisePropertyChanged(nameof(Name));
         }
 
+        private string rotation = "0";
+        private bool rotationTyped; // by the user, so it stays when the position changes
+        /// <summary>The frame's position angle.</summary>
+        public string Rotation { get => rotation; set { if (rotation == value) { return; } rotation = value; rotationTyped = true; RaisePropertyChanged(); RaiseState(); } }
+        private double? RotationValue => Degrees(rotation) is >= 0 and <= 360 and var v ? v % 360 : null;
+
+        private void SuggestRotation(double degrees) {
+            if (rotationTyped) { return; }
+            rotation = degrees.ToString("0.##", CultureInfo.InvariantCulture);
+            RaisePropertyChanged(nameof(Rotation));
+        }
+
+        private static double? Degrees(string text) => double.TryParse(text?.Trim().TrimEnd('°'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+
         private string minAltitude = MyTarget.DefaultMinAltitude.ToString(CultureInfo.InvariantCulture);
         public string MinAltitude { get => minAltitude; set { if (minAltitude == value) { return; } minAltitude = value; RaisePropertyChanged(); RaiseState(); } }
 
-        private double? MinAltitudeValue =>
-            double.TryParse(minAltitude?.Trim().TrimEnd('°'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v is >= 0 and < 90 ? v : null;
+        private double? MinAltitudeValue => Degrees(minAltitude) is >= 0 and < 90 and var v ? v : null;
 
         private (double Ra, double Dec)? position;
         /// <summary>The input is a position, so it can be framed.</summary>
@@ -89,12 +105,18 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
         /// <summary>Why a valid position can't be added yet; null when it can.</summary>
         public string Missing => !IsValid ? null
             : string.IsNullOrWhiteSpace(name) ? "Give it a name to add it."
-            : targets.Any(t => MyTargetStore.SameName(t.Name, name)) ? "You already have a target with this name."
+            : RotationValue == null ? "The rotation must be from 0 to 360."
             : MinAltitudeValue == null ? "The minimum altitude must be from 0 to under 90." : null;
         public bool CanAdd => IsValid && Missing == null;
 
+        /// <summary>There is a target of this name, which adding this one replaces.</summary>
+        private bool Replaces => targets.Any(t => MyTargetStore.SameName(t.Name, name));
+        public string AddText => Replaces ? "Update target" : "Add target";
+        /// <summary>Beside the buttons: what is missing, or what Add will do.</summary>
+        public string Hint => Missing ?? (IsValid && Replaces ? "Replaces the target you already have with this name." : null);
+
         private void RaiseState() {
-            foreach (var p in new[] { nameof(IsValid), nameof(PositionText), nameof(Missing), nameof(CanAdd) }) { RaisePropertyChanged(p); }
+            foreach (var p in new[] { nameof(IsValid), nameof(PositionText), nameof(Missing), nameof(CanAdd), nameof(AddText), nameof(Hint) }) { RaisePropertyChanged(p); }
             AddCommand.NotifyCanExecuteChanged();
             OpenCommand.NotifyCanExecuteChanged();
         }
@@ -115,6 +137,7 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
         private async Task CheckAsync() {
             int mine = ++generation;
             position = null;
+            SuggestRotation(0);
             var read = TargetInput.Parse(input);
             switch (read.Kind) {
                 case InputKind.Empty: SuggestName(""); Say(null); break;
@@ -153,31 +176,80 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
 
         private void Import(ImportedTarget found, string source) {
             if (found.Problem != null) { Say(found.Problem, problem: true); return; }
-            Show(TargetInput.Format(found.RaHours, found.DecDegrees), found.Name);
-            Say($"Taken from {source}.");
+            Show(found.RaHours, found.DecDegrees, found.Name, found.Rotation);
+            Say($"Taken from {source}{(found.Rotation == 0 ? "" : ", with its rotation")}.");
         }
 
-        /// <summary>Puts a position and name in the fields; the name can still be replaced by typing.</summary>
-        private void Show(string coordinates, string itsName) {
-            nameTyped = false;
-            input = coordinates;
+        /// <summary>Target Scheduler's targets (J2000), which an import doesn't add again.</summary>
+        internal Func<IReadOnlyList<ImportedTarget>> Scheduled { get; set; } = () => Array.Empty<ImportedTarget>();
+
+        /// <summary>Adds every target in the files the user picks, from the page itself; one too, as there are no fields to put it in.</summary>
+        internal Task ImportAllAsync() => ImportFilesAsync(exchange.PickFiles(lists: true), intoFields: false);
+
+        /// <summary>One target goes into the fields, to look over and add. Several are added at once, without the duplicates, and a summary is shown.</summary>
+        private async Task ImportFilesAsync(IReadOnlyList<string> paths, bool intoFields = true) {
+            if (paths.Count == 0) { return; }
+            var found = new List<ImportedTarget>();
+            var leftOut = new List<ImportNote>();
+            foreach (var path in paths) {
+                string file = Path.GetFileName(path);
+                try {
+                    var inFile = await Task.Run(() => TargetFile.Read(path, find)); // the first look in the catalogue reads all of it
+                    found.AddRange(inFile.Where(t => t.Problem == null));
+                    leftOut.AddRange(inFile.Where(t => t.Problem != null).Select(t => new ImportNote(t.Name, t.Problem)));
+                    if (inFile.Count == 0) { leftOut.Add(new ImportNote(file, "no target with a position in it")); }
+                } catch (Exception ex) {
+                    Logger.Warning($"TargetStatus: My targets: {path} couldn't be imported: {ex}");
+                    leftOut.Add(new ImportNote(file, ex.Message.TrimEnd('.')));
+                }
+            }
+            if (intoFields && found.Distinct().Count() == 1 && leftOut.Count == 0) { Import(found[0], paths.Count == 1 ? Path.GetFileName(paths[0]) : "the files"); return; }
+
+            var added = new List<string>();
+            var listed = new List<ImportNote>();
+            double minAltitude = (intoFields ? MinAltitudeValue : null) ?? MyTarget.DefaultMinAltitude;
+            try {
+                (var fresh, listed) = TargetImport.Sort(found, store.Load().Select(t => new ImportedTarget(t.Name, t.RaHours, t.DecDegrees) { Rotation = t.Rotation }).ToList(), Scheduled());
+                foreach (var t in fresh) {
+                    if (store.Add(new MyTarget(t.Name, t.RaHours, t.DecDegrees) { Rotation = t.Rotation, MinAltitude = minAltitude, Added = DateTime.Now })) { added.Add(t.Name); }
+                    else { listed.Add(new ImportNote(t.Name, "already in My targets")); } // another NINA just added it
+                }
+            } catch (Exception ex) {
+                Logger.Error($"TargetStatus: My targets: the imported targets couldn't be saved: {ex}");
+                leftOut.Add(new ImportNote(added.Count == 0 ? "All targets" : "The other targets", $"they couldn't be saved: {ex.Message}"));
+            }
+            Reload();
+            var summary = new ImportSummary(added, listed, leftOut);
+            if (intoFields) { Say($"{summary.Text}.", problem: added.Count == 0 || leftOut.Count > 0); }
+            if (added.Count > 0) { Changed?.Invoke(null, true); }
+            exchange.Show(summary);
+        }
+
+        /// <summary>Puts a target in the fields; its name and rotation can still be replaced by typing.</summary>
+        private void Show(double ra, double dec, string itsName, double itsRotation) {
+            nameTyped = rotationTyped = false;
+            input = TargetInput.Format(ra, dec);
             RaisePropertyChanged(nameof(Input));
             Checking = CheckAsync(); // coordinates are read at once
+            position = (ra, dec); // not rounded to what the text shows
             SuggestName(itsName);
+            SuggestRotation(itsRotation);
             RaiseState();
         }
 
         private void Add() {
             if (!CanAdd || position is not { } p) { return; }
-            var target = new MyTarget(name.Trim(), p.Ra, p.Dec) { MinAltitude = MinAltitudeValue.Value, Added = DateTime.Now };
+            var target = new MyTarget(name.Trim(), p.Ra, p.Dec) { MinAltitude = MinAltitudeValue.Value, Rotation = RotationValue.Value, Added = DateTime.Now };
+            bool replaces = Replaces;
             try {
-                bool added = store.Add(target);
+                bool added = true;
+                if (replaces) { store.Put(target); } else { added = store.Add(target); }
                 Reload(); // another NINA may have added one of the same name
                 if (!added) { return; }
             } catch (Exception ex) { Fail("The target couldn't be saved", ex); return; }
-            nameTyped = false;
+            nameTyped = rotationTyped = false;
             Input = "";
-            Say($"{target.Name} added.");
+            Say($"{target.Name} {(replaces ? "updated" : "added")}.");
             Changed?.Invoke(target.Name, true);
         }
 
@@ -187,7 +259,7 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
             try { store.Remove(target.Name); } catch (Exception ex) { Fail("The target couldn't be removed", ex); return; }
             Reload();
             MinAltitude = target.MinAltitude.ToString(CultureInfo.InvariantCulture);
-            Show(target.CoordinatesText, target.Name);
+            Show(target.RaHours, target.DecDegrees, target.Name, target.Rotation);
             Say($"{target.Name} removed. Add puts it back.");
             Changed?.Invoke(target.Name, false);
         }
@@ -200,12 +272,25 @@ namespace Nina.Plugin.TargetStatus.MyTargets {
             return IsProblem ? Message : null;
         }
 
+        /// <summary>Saves targets (J2000) as an observing list for Stellarium, where the user chooses. Null, or what went wrong.</summary>
+        internal async Task<string> ExportAsync(IReadOnlyList<ImportedTarget> exported) {
+            if (exchange.PickListToSave() is not { } path) { return null; }
+            try {
+                await Task.Run(() => StellariumList.Write(path, exported, find, DateTime.Now));
+            } catch (Exception ex) {
+                Logger.Error($"TargetStatus: My targets: {path} couldn't be saved: {ex}");
+                return $"The targets couldn't be exported: {ex.Message}";
+            }
+            exchange.Tell($"{exported.Count} target{(exported.Count == 1 ? "" : "s")} exported to {Path.GetFileName(path)}. In Stellarium, open Observing lists (Alt+B) and choose Import.");
+            return null;
+        }
+
         /// <summary>Goes to Framing with any target (J2000), also one of Target Scheduler's. Null, or what went wrong.</summary>
         internal Task<string> FrameAsync(string itsName, double ra, double dec, double rotation) => exchange.OpenInFramingAsync(itsName, ra, dec, rotation);
 
-        private async Task OpenAsync(string itsName, double ra, double dec) {
+        private async Task OpenAsync(string itsName, double ra, double dec, double itsRotation) {
             Say("Opening in Framing…");
-            var problem = await exchange.OpenInFramingAsync(itsName?.Trim(), ra, dec);
+            var problem = await exchange.OpenInFramingAsync(itsName?.Trim(), ra, dec, itsRotation);
             Say(problem, problem != null);
         }
     }
